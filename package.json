@@ -1,0 +1,12 @@
+{
+  "name": "sky-channels",
+  "version": "1.0.0",
+  "description": "Canales Sky portados a SkyStream",
+  "private": true,
+  "scripts": {
+    "deploy": "skystream deploy -u https://raw.githubusercontent.com/Netiscom/skystream-channels/main/"
+  },
+  "devDependencies": {
+    "skystream-extractors": "latest"
+  }
+}

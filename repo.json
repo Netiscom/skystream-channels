@@ -1,0 +1,9 @@
+{
+  "name": "Sky Channels",
+  "packageName": "dev.sky.skystream",
+  "description": "Canales Sky portados a SkyStream",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/Netiscom/skystream-channels/main/dist/plugins.json"
+  ]
+}
