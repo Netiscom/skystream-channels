@@ -1,0 +1,17 @@
+{
+  "packageName": "dev.sky.skystream.estrenoscinesaa",
+  "name": "EstrenosCinesaa",
+  "version": 1,
+  "baseUrl": "https://www.estrenoscinesaa.com/",
+  "description": "Películas, series y episodios en castellano de EstrenosCinesaa",
+  "authors": [],
+  "languages": ["es"],
+  "categories": ["Movie", "TVShow"],
+  "iconUrl": "https://www.estrenoscinesaa.com/wp-content/uploads/2020/06/logoEstrenosCinesaa.png",
+  "domains": [
+    {
+      "name": "EstrenosCinesaa",
+      "url": "https://www.estrenoscinesaa.com/"
+    }
+  ]
+}
