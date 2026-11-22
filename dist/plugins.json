@@ -2,29 +2,20 @@
   {
     "packageName": "dev.sky.skystream.cinecalidad",
     "name": "CineCalidad",
-    "version": 1,
-    "baseUrl": "https://www.cinecalidad.vg",
-    "description": "Películas de CineCalidad Latino, Castellano y Cinema Qualidade",
+    "version": 2,
+    "baseUrl": "https://www.cinecalidad.vg/espana/",
+    "description": "Películas en castellano de CineCalidad España",
     "authors": [],
     "languages": [
-      "es",
-      "pt"
+      "es"
     ],
     "categories": [
       "Movie"
     ],
     "domains": [
       {
-        "name": "CineCalidad Latino",
-        "url": "https://www.cinecalidad.vg"
-      },
-      {
-        "name": "CineCalidad Castellano",
+        "name": "CineCalidad España",
         "url": "https://www.cinecalidad.vg/espana/"
-      },
-      {
-        "name": "Cinema Qualidade",
-        "url": "https://www.cinemaqualidade.im"
       }
     ],
     "url": "https://raw.githubusercontent.com/Netiscom/skystream-channels/main/dist/dev.sky.skystream.cinecalidad.sky"
