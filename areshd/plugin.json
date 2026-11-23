@@ -1,0 +1,17 @@
+{
+  "packageName": "dev.sky.skystream.areshd",
+  "name": "ARESHD",
+  "version": 1,
+  "baseUrl": "https://areshd.com/",
+  "description": "Películas, series y episodios en español de ARESHD",
+  "authors": [],
+  "languages": ["es"],
+  "categories": ["Movie", "TVShow"],
+  "iconUrl": "https://areshd.com/favicon-32x32.png",
+  "domains": [
+    {
+      "name": "ARESHD",
+      "url": "https://areshd.com/"
+    }
+  ]
+}
