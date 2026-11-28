@@ -1,9 +1,11 @@
 (function() {
   const DEFAULT_BASE = 'https://areshd.com/';
   const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36';
+  const PROXY_QUERY = '_x_tr_sl=es&_x_tr_tl=en&_x_tr_hl=en';
   const MEDIA_URL = /\.(?:mp4|m4v|mkv|webm|avi|mov|m3u8)(?:[?#]|$)/i;
   const HOSTED_URL = /(?:doodstream|dood\.(?:la|pm|so|to|ws|cloud|video|play)|playmogo|voe|voesx|caseyseemavoid|streamwish|vidhide|morencius|hglink|hgcloud|hanerix|audinifer|vibuxer|hgplaycdn|hglamioz|niramirus|playnixes|medixiru|filemoon|bysejikuar|uqload|streamtape|waaw|netu|vidara|czzbgnw)/i;
   const SKIP_TARGET = /(?:youtube|youtu\.be|plustream|cinestart|okru|ok\.ru|vk\.com|facebook|instagram|tiktok|telegram)/i;
+  const BLOCK_MARKER = /(?:Just a moment|cf-browser-verification|cf_chl_|Attention Required|Access denied|Enable JavaScript and cookies|Proxy is launching|AuthenticationRequiredError)/i;
   const HEADER_CONTROL = /[\r\n\x00-\x1F\x7F]/;
   function isPrivateIpv4(host) {
     if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return false;
@@ -594,6 +596,7 @@
     const source = String(body || '');
     const patterns = [
       /(?:window\s*\.\s*location(?:\s*\.\s*href)?|location\s*\.\s*href|location\s*\.\s*replace)\s*(?:=|\()\s*["']([^"']+)["']/i,
+      /<meta\b[^>]*\bhttp-equiv\s*=\s*["']refresh["'][^>]*\bcontent\s*=\s*["'][^"']*\burl\s*=\s*([^"';\s>]+)/i,
       /["'](https?:\/\/[^"']+\/e\/[^"']+)["']/i
     ];
     for (let i = 0; i < patterns.length; i++) {
@@ -728,10 +731,36 @@
     };
   }
 
+  function shouldProxy(response) {
+    const status = Number((response && response.status) || 0);
+    const body = String((response && response.body) || '');
+    if (!status || status >= 400 || !body) return true;
+    return BLOCK_MARKER.test(body);
+  }
+
+  function proxyUrl(url) {
+    const parsed = new URL(String(url || ''));
+    const translatedHost = parsed.hostname.replace(/\./g, '-') + '.translate.goog';
+    const query = parsed.search ? parsed.search.slice(1) + '&' : '';
+    return 'https://' + translatedHost + parsed.pathname + '?' + query + PROXY_QUERY;
+  }
+
   async function httpGet(url, extraHeaders) {
-    const response = await request(url, extraHeaders);
-    if (response.status >= 400 || !response.body) throw new Error('HTTP ' + (response.status || 0) + ' for ' + url);
-    return response.body;
+    let response = null;
+    try {
+      response = await request(url, makeHeaders(url, extraHeaders));
+    } catch (error) {
+      response = null;
+    }
+    if (response && !shouldProxy(response)) return response.body;
+    try {
+      const proxied = await request(proxyUrl(url), makeHeaders(url, extraHeaders));
+      if (proxied && !shouldProxy(proxied)) return proxied.body;
+    } catch (error) {
+      void error;
+    }
+    const status = Number((response && response.status) || 0);
+    throw new Error('HTTP ' + status + ' for ' + url);
   }
 
   async function httpPost(url, headers, body) {
@@ -953,7 +982,8 @@
       url: data.url,
       source: data.source || data.name || fallback.source || 'ARESHD',
       quality: data.quality || fallback.quality || 'HD',
-      headers: makeHeaders(referer, data.headers || {})
+      headers: makeHeaders(referer, data.headers || {}),
+      subtitles: data.subtitles || []
     });
   }
 
@@ -1098,11 +1128,16 @@
       void error;
       return [];
     }
-    const value = String((payload && payload.streaming_url) || '').trim();
+    const value = String((payload && (payload.streaming_url || payload.streamingUrl || payload.url)) || '').trim();
     if (!/^https?:\/\//i.test(value)) return [];
     const url = decode(value);
     if (!isMediaUrl(url)) return [];
-    return [streamFrom({ url: url, headers: makeHeaders(target, { Referer: target }) }, option, referer)];
+    const subtitles = payload && payload.subtitles ? payload.subtitles : [];
+    return [streamFrom({
+      url: url,
+      headers: makeHeaders(target, { Referer: target }),
+      subtitles: subtitles
+    }, option, referer)];
   }
 
   async function resolveHosted(target, option, referer) {
@@ -1150,7 +1185,7 @@
     if (!option) return [];
     const playerUrl = option.result || option.url;
     if (!playerUrl || isUnsafeUrl(playerUrl)) return [];
-    const directHosted = (isVoeTarget(playerUrl) || isMorenciusTarget(playerUrl) || isHglinkTarget(playerUrl)) && !SKIP_TARGET.test(playerUrl);
+    const directHosted = (isVoeTarget(playerUrl) || isMorenciusTarget(playerUrl) || isHglinkTarget(playerUrl) || isApiStreamHost(playerUrl)) && !SKIP_TARGET.test(playerUrl);
     const response = directHosted ? '' : await httpGet(playerUrl);
     const match = directHosted ? null : /var\s+url\s*=\s*['"]([^'"]+)['"]/i.exec(response);
     const target = match ? decode(match[1]) : (directHosted ? playerUrl : '');

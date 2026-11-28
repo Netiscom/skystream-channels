@@ -287,6 +287,19 @@ const UQLOAD_BAD_PACKED_HTML = `
   </script>
 `;
 
+const UQLOAD_MULTI_PACKED_URL = 'https://uqload.vc/e/multipacked';
+function packedSingleWordHtml(word) {
+  const words = Array(11).fill('');
+  words[10] = word.replace(/\//g, '\\\\/');
+  return `
+    <script>
+      eval(function(p,a,c,k,e,d){throw new Error('packed script was executed');while(c--)if(k[c])p=p.replace(new RegExp('\\\\b'+c.toString(a)+'\\\\b','g'),k[c]);return p}('a',36,11,'${words.join('|')}'.split('|'),0,{}))
+    </script>
+  `;
+}
+const UQLOAD_MULTI_PACKED_HTML = packedSingleWordHtml('https://evil.example/uqload-decoy.mp4')
+  + packedSingleWordHtml(UQLOAD_PACKED_DIRECT);
+
 const UQLOAD_QUERY_URL = 'https://uqload.vc/e/abcdef?e11.uqload.vc/i/01/00000/abcdef';
 const UQLOAD_QUERY_DIRECT = 'https://e11.uqload.vc/i/01/00000/abcdef/v.mp4';
 const UQLOAD_CROSS_HOST_URL = 'https://uqload.vc/e/crosshost.html';
@@ -326,6 +339,15 @@ const POWVIDEO_URL = 'https://powvideo.org/embed-yhh9gqw6c8ss.html';
 const POWVIDEO_DIRECT = 'https://video.powvideo.org/yhh9gqw6c8ss/init-a1-x3.mp4';
 const POWVIDEO_HTML = `
   <script>jwplayer("player").setup({ sources: [{ file: "${POWVIDEO_DIRECT}", type: "mp4" }] });</script>
+`;
+
+const POWVIDEO_BASE64_URL = 'https://powvideo.org/embed-base64.html';
+const POWVIDEO_BASE64_HTML = `
+  <script type="application/json">${Buffer.from(JSON.stringify({ source: POWVIDEO_DIRECT })).toString('base64')}</script>
+`;
+const POWVIDEO_LOOKALIKE_URL = 'https://powvideo.org/embed-lookalike.html';
+const POWVIDEO_LOOKALIKE_HTML = `
+  <script>jwplayer("player").setup({ sources: [{ file: "https://video.powvideo.org.evil.example/steal.mp4" }] });</script>
 `;
 
 const REAL_PLAYER_OPTIONS = `
@@ -431,6 +453,7 @@ function bodyFor(target) {
   if (target === STREAMTAPE_UNSUPPORTED_URL) return STREAMTAPE_UNSUPPORTED_HTML;
   if (target === UQLOAD_URL) return UQLOAD_HTML;
   if (target === UQLOAD_PACKED_URL) return UQLOAD_PACKED_HTML;
+  if (target === UQLOAD_MULTI_PACKED_URL) return UQLOAD_MULTI_PACKED_HTML;
   if (target === UQLOAD_BAD_PACKED_URL) return UQLOAD_BAD_PACKED_HTML;
   if (target === UQLOAD_CROSS_HOST_URL) return UQLOAD_CROSS_HOST_HTML;
   if (target === UQLOAD_LOOKALIKE_URL) return UQLOAD_LOOKALIKE_HTML;
@@ -441,6 +464,8 @@ function bodyFor(target) {
   if (target.startsWith('https://playmogo.com/e/probe')) return DOOD_HTML;
   if (target === DOOD_MD5_URL) return DOOD_MD5_BODY;
   if (target === POWVIDEO_URL) return POWVIDEO_HTML;
+  if (target === POWVIDEO_BASE64_URL) return POWVIDEO_BASE64_HTML;
+  if (target === POWVIDEO_LOOKALIKE_URL) return POWVIDEO_LOOKALIKE_HTML;
   if (target.includes('/tvshows/agatha-quien-si-no/')) return SERIES_DETAIL_HTML;
   if (target.includes('/episodes/agatha-quien-si-no-1x1/')) return EPISODE_DETAIL_HTML;
   return '';
@@ -994,6 +1019,39 @@ test('loadStreams resuelve UqLoad desde script packed en source y bundle', async
 
 test('loadStreams tolera packed UqLoad con radix invalido en source y bundle', async () => {
   const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_BAD_PACKED_URL)}&source=UqLoadCastellano`;
+  for (const [label, source] of SSRF_SOURCES) {
+    const { sandbox } = createSandbox({ loadExtractor: async () => [] }, { source });
+    const result = await invoke(sandbox.loadStreams, stateUrl);
+
+    assert.equal(result.success, true, label);
+    assert.deepEqual(Array.from(result.data, (stream) => stream.url), [], label);
+  }
+});
+
+test('loadStreams resuelve UqLoad desde multiples bloques packed en source y bundle', async () => {
+  const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_MULTI_PACKED_URL)}&source=UqLoadCastellano`;
+  for (const [label, source] of SSRF_SOURCES) {
+    const { sandbox } = createSandbox({ loadExtractor: async () => [] }, { source });
+    const result = await invoke(sandbox.loadStreams, stateUrl);
+
+    assert.equal(result.success, true, label);
+    assert.deepEqual(Array.from(result.data, (stream) => stream.url), [UQLOAD_PACKED_DIRECT], label);
+  }
+});
+
+test('loadStreams resuelve PowVideo desde HTML base64 packed en source y bundle', async () => {
+  const stateUrl = `sky:option?url=${encodeURIComponent(POWVIDEO_BASE64_URL)}&source=PowVideoCastellano`;
+  for (const [label, source] of SSRF_SOURCES) {
+    const { sandbox } = createSandbox({ loadExtractor: async () => [] }, { source });
+    const result = await invoke(sandbox.loadStreams, stateUrl);
+
+    assert.equal(result.success, true, label);
+    assert.deepEqual(Array.from(result.data, (stream) => stream.url), [POWVIDEO_DIRECT], label);
+  }
+});
+
+test('loadStreams descarta candidatos PowVideo lookalike', async () => {
+  const stateUrl = `sky:option?url=${encodeURIComponent(POWVIDEO_LOOKALIKE_URL)}&source=PowVideoCastellano`;
   for (const [label, source] of SSRF_SOURCES) {
     const { sandbox } = createSandbox({ loadExtractor: async () => [] }, { source });
     const result = await invoke(sandbox.loadStreams, stateUrl);

@@ -27,6 +27,9 @@ const PLAYER_HIDDEN = PLAYER_BASE + 'player.php?h=hidden1';
 const PLAYER_INDEX = PLAYER_BASE + 'player.php?h=index1';
 const PLAYER_API = PLAYER_BASE + 'player.php?h=api1';
 const PLAYER_FILE = PLAYER_BASE + 'player.php?h=file1';
+const PLAYER_LOOP = PLAYER_BASE + 'player.php?h=loop1';
+const PLAYER_SOURCES = PLAYER_BASE + 'player.php?h=sources1';
+const DIRECT_SOURCES = 'https://cdn.example.com/sources.mp4';
 const DOWNLOAD_FILEMOON = PLAYER_BASE + 'download.php?h=download1';
 const DIRECT_VAR = 'https://cdn.example.com/var.mp4';
 const DIRECT_VOE = 'https://cdn.example.com/voe.mp4';
@@ -201,6 +204,19 @@ const POSTS = {
     headers: {}
   }
 };
+
+const LOOP_HTML = {};
+const LOOP_POSTS = {};
+for (let hop = 1; hop <= 12; hop += 1) {
+  const player = PLAYER_BASE + 'player.php?h=loop' + hop;
+  const next = hop < 12 ? PLAYER_BASE + 'player.php?h=loop' + (hop + 1) : DIRECT_HIDDEN;
+  LOOP_HTML[player] = '<iframe src="/index.php?h=loop' + hop + '"></iframe>';
+  LOOP_POSTS[postKey(FS_BASE + 'r.php', 'h=loop' + hop)] = {
+    status: 200,
+    body: '',
+    headers: { location: next }
+  };
+}
 
 function defaultExtractor(url) {
   if (url.indexOf('voe.sx') < 0) return [];
@@ -463,6 +479,28 @@ for (const label of ['source', 'bundle']) {
     const response = await invoke(harnessFor(label).sandbox.loadStreams, [optionState(PLAYER_FILE)]);
     assert.equal(response.success, true);
     assert.deepEqual(plain(response.data.map((stream) => stream.url)), [DIRECT_HLS]);
+  });
+
+  test(label + ' loadStreams bounds Poseidon r.php chains', async () => {
+    const { sandbox, calls } = harnessFor(label, {
+      html: Object.assign({}, HTTP, LOOP_HTML),
+      post: Object.assign({}, POSTS, LOOP_POSTS)
+    });
+    const response = await invoke(sandbox.loadStreams, [optionState(PLAYER_LOOP)]);
+
+    assert.equal(response.success, true);
+    assert.deepEqual(plain(response.data.map((stream) => stream.url)), []);
+    assert.ok(calls.post.length <= 8, 'r.php chain exceeded bound: ' + calls.post.length);
+  });
+
+  test(label + ' loadStreams resolves Poseidon sources array', async () => {
+    const html = Object.assign({}, HTTP, {
+      [PLAYER_SOURCES]: '"sources":[{"src":"https:\\/\\/cdn.example.com\\/sources.mp4","type":"mp4"}]'
+    });
+    const response = await invoke(harnessFor(label, { html }).sandbox.loadStreams, [optionState(PLAYER_SOURCES)]);
+
+    assert.equal(response.success, true);
+    assert.deepEqual(plain(response.data.map((stream) => stream.url)), [DIRECT_SOURCES]);
   });
 
   test(label + ' loadStreams accepts direct media and rejects unsafe URLs', async () => {

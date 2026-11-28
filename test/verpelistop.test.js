@@ -283,9 +283,12 @@ const DETAIL_HTML = `
 
 const AJAX_EMBED_HTML = `<div id="dooplay_player_content"><iframe src="${EMBED_URL}"></iframe></div>`;
 const AJAX_DIRECT_HTML = `<div id="dooplay_player_content"><iframe src="${DIRECT_URL}"></iframe></div>`;
+const AJAX_MULTI_HTML = `<div id="dooplay_player_content"><iframe src="https://cdn.example.com/multi-one.mp4"></iframe><iframe src="https://cdn.example.com/multi-two.mp4"></iframe></div>`;
+const AJAX_JSON_HTML = '{"url":"https:\\/\\/embed.example\\/e\\/abc123","type":"iframe"}';
 const AJAX_CONTROL_HTML = '<div id="dooplay_player_content"><iframe src="https://cdn.example.com/e/a&#13;&#10;X-Injected: yes"></iframe></div>';
 const POST_ONE = 'action=doo_player_ajax&post=5535&nume=1&type=movie';
 const POST_TWO = 'action=doo_player_ajax&post=5535&nume=2&type=movie';
+const POST_THREE = 'action=doo_player_ajax&post=5535&nume=3&type=movie';
 
 const DEFAULT_HTML = {
   [BASE]: HOME_HTML,
@@ -504,6 +507,30 @@ for (const label of ['source', 'bundle']) {
     assert.equal(response.data[0].url, 'https://cdn.example.com/embedded.mp4');
     assert.equal(response.data[0].source, 'Embed');
     assert.deepEqual(calls.post.map((call) => call.body), [POST_ONE]);
+    assert.deepEqual(calls.extract, [{ url: EMBED_URL, referer: BASE }]);
+  });
+
+  test(label + ' loadStreams resolves all VerPelis ajax targets', async () => {
+    const state = 'sky:option?url=' + encodeURIComponent(DETAIL_URL) +
+      '&post=5535&nume=3&type=movie&source=MULTI&server=multi';
+    const response = await invoke(harnessFor(label, { post: { [POST_THREE]: AJAX_MULTI_HTML } }).sandbox.loadStreams, [state]);
+
+    assert.equal(response.success, true);
+    assert.deepEqual(plain(response.data.map((stream) => stream.url)), [
+      'https://cdn.example.com/multi-one.mp4',
+      'https://cdn.example.com/multi-two.mp4'
+    ]);
+    assert.deepEqual(plain(response.data.map((stream) => stream.source)), ['MULTI', 'MULTI']);
+  });
+
+  test(label + ' loadStreams resolves VerPelis ajax JSON target', async () => {
+    const state = 'sky:option?url=' + encodeURIComponent(DETAIL_URL) +
+      '&post=5535&nume=3&type=movie&source=JSON&server=json';
+    const { sandbox, calls } = harnessFor(label, { post: { [POST_THREE]: AJAX_JSON_HTML } });
+    const response = await invoke(sandbox.loadStreams, [state]);
+
+    assert.equal(response.success, true);
+    assert.deepEqual(plain(response.data.map((stream) => stream.url)), ['https://cdn.example.com/embedded.mp4']);
     assert.deepEqual(calls.extract, [{ url: EMBED_URL, referer: BASE }]);
   });
 

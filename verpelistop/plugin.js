@@ -535,21 +535,28 @@
     return false;
   }
 
-  function extractTarget(body, base) {
-    var source = String(body || '');
-    var iframe = /<iframe\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/i.exec(source);
-    var raw = iframe ? iframe[2] : '';
-    if (!raw) {
-      var video = /<video\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/i.exec(source);
-      raw = video ? video[2] : '';
+  function extractTargets(body, base) {
+    var source = decodeEntities(String(body || '')).replace(/\\\//g, '/');
+    var patterns = [
+      /<iframe\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/gi,
+      /<video\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/gi,
+      /"url"\s*:\s*"([^"]+)"/gi,
+      /(?:https?:)?\/\/[^\s'"<>]+\.(?:m3u8|mp4)(?:\?[^\s'"<>]*)?/gi
+    ];
+    var rawValues = [];
+    for (var p = 0; p < patterns.length; p++) {
+      var match;
+      while ((match = patterns[p].exec(source)) !== null) rawValues.push(match[2] || match[1] || match[0]);
     }
-    if (!raw) {
-      var media = /(?:https?:)?\/\/[^\s'"<>]+\.(?:m3u8|mp4)(?:\?[^\s'"<>]*)?/i.exec(source);
-      raw = media ? media[0] : '';
+    var targets = [];
+    var seen = {};
+    for (var i = 0; i < rawValues.length; i++) {
+      var url = resolveUrl(rawValues[i], base);
+      if (!/^https?:\/\//i.test(url) || seen[url]) continue;
+      seen[url] = true;
+      targets.push({ url: url, media: isMediaUrl(url) });
     }
-    var url = resolveUrl(raw, base);
-    if (!/^https?:\/\//i.test(url)) return null;
-    return { url: url, media: isMediaUrl(url) };
+    return targets;
   }
 
   async function resolveTargets(targets, referer) {
@@ -623,13 +630,12 @@
       'Accept': '*/*'
     });
     var response = await httpPost(ajaxUrl, headers, body);
-    var target = extractTarget(response, base);
-    if (!target) return [];
-    return resolveTargets([{
-      url: target.url,
-      media: target.media,
-      source: option.source || option.server || 'Auto'
-    }], referer);
+    var targets = extractTargets(response, base);
+    if (!targets.length) return [];
+    for (var i = 0; i < targets.length; i++) {
+      targets[i].source = option.source || option.server || 'Auto';
+    }
+    return resolveTargets(targets, referer);
   }
 
   async function extractStreams(html, url) {

@@ -47,6 +47,7 @@
   const MAX_COOKIE_PAIR_LENGTH = 512;
   const MAX_COOKIE_HEADER_LENGTH = 4096;
   const UQLOAD_DOMAINS = ['uqload.com', 'uqload.vc', 'uqload.to', 'uqload.ws', 'uqload.bz'];
+  const POWVIDEO_DOMAINS = ['powvideo.org', 'powvideo.net', 'powvideo.io', 'powvideo.tv', 'powvideo.to', 'powvideo.ws'];
   function isPrivateIpv4(host) {
     if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return false;
     const parts = host.split('.').map(Number);
@@ -185,6 +186,13 @@
   function isUqLoadCandidate(value, embed) {
     const host = hostnameOf(value);
     return isUqLoadUrl(value) || (!!host && host === hostnameOf(embed));
+  }
+
+  function isPowVideoUrl(value) {
+    const host = hostnameOf(value);
+    return POWVIDEO_DOMAINS.some(function(domain) {
+      return host === domain || host.endsWith('.' + domain);
+    });
   }
 
   function normalizeBase(url) {
@@ -591,7 +599,7 @@
   }
 
   function absoluteUrl(value, base) {
-    const raw = decodeEntities(String(value || '').trim());
+    const raw = decodeEntities(String(value || '').trim()).replace(/\\+\//g, '/');
     if (!raw || HEADER_CONTROL.test(raw)) return '';
     if (/^https?:\/\//i.test(raw)) return isUnsafeUrl(raw) ? '' : raw;
     if (raw.indexOf('//') === 0) {
@@ -632,7 +640,7 @@
     if (/streamtape|strbamtape/i.test(url)) return 'streamtape';
     if (/dood|playmogo/i.test(url)) return 'dood';
     if (isUqLoadUrl(url)) return 'uqload';
-    if (/powvideo|powwideo/i.test(url)) return 'powvideo';
+    if (isPowVideoUrl(url) || /powwideo/i.test(url)) return 'powvideo';
     return '';
   }
 
@@ -831,25 +839,22 @@
     return null;
   }
 
-  function unpackPackedJs(body) {
-    const text = String(body || '');
-    const start = text.indexOf('eval(function(p,a,c,k,e,d)');
-    if (start < 0) return text;
+  function unpackPackedJsAt(text, start) {
     const marker = text.indexOf('return p}', start);
-    if (marker < 0) return text;
+    if (marker < 0) return null;
     const payloadStart = text.indexOf("'", marker);
-    if (payloadStart < 0) return text;
+    if (payloadStart < 0) return null;
     const payload = readJsString(text, payloadStart);
-    if (!payload) return text;
+    if (!payload) return null;
     const header = /^\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*/.exec(text.slice(payload.end));
-    if (!header) return text;
+    if (!header) return null;
     const keys = readJsString(text, payload.end + header[0].length);
-    if (!keys) return text;
+    if (!keys) return null;
     const separator = text.slice(keys.end, keys.end + 24);
-    if (!/\.split\(\s*['"]\|['"]\s*\)/.test(separator)) return text;
+    if (!/\.split\(\s*['"]\|['"]\s*\)/.test(separator)) return null;
     const radix = parseInt(header[1], 10);
     let count = parseInt(header[2], 10);
-    if (!isFinite(radix) || radix < 2 || radix > 36 || !isFinite(count) || count < 0) return text;
+    if (!isFinite(radix) || radix < 2 || radix > 36 || !isFinite(count) || count < 0) return null;
     const dictionary = keys.value.split('|');
     if (count > dictionary.length) count = dictionary.length;
     let unpacked = payload.value;
@@ -861,7 +866,30 @@
         });
       }
     }
-    return text + '\n' + unpacked;
+    const closing = text.indexOf('))', keys.end);
+    return {
+      unpacked: unpacked.replace(/\\+\//g, '/'),
+      end: closing >= 0 ? closing + 2 : keys.end
+    };
+  }
+
+  function unpackPackedJs(body) {
+    const text = String(body || '');
+    const extras = [];
+    let offset = 0;
+    while (offset < text.length) {
+      const start = text.indexOf('eval(function(p,a,c,k,e,d)', offset);
+      if (start < 0) break;
+      const packed = unpackPackedJsAt(text, start);
+      if (!packed) {
+        offset = start + 1;
+        continue;
+      }
+      extras.push(packed.unpacked);
+      offset = Math.max(packed.end, start + 1);
+    }
+    if (!extras.length) return text;
+    return text + '\n' + extras.join('\n');
   }
 
   function uqloadFromQuery(url) {
@@ -904,8 +932,47 @@
     });
   }
 
+  function decodeBase64(value) {
+    const text = String(value || '').replace(/\s+/g, '');
+    if (!text || text.length > 65536 || text.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return '';
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    let decoded = '';
+    for (let i = 0; i < text.length; i += 4) {
+      const first = alphabet.indexOf(text.charAt(i));
+      const second = alphabet.indexOf(text.charAt(i + 1));
+      const third = text.charAt(i + 2) === '=' ? 0 : alphabet.indexOf(text.charAt(i + 2));
+      const fourth = text.charAt(i + 3) === '=' ? 0 : alphabet.indexOf(text.charAt(i + 3));
+      if (first < 0 || second < 0 || third < 0 || fourth < 0) return '';
+      const bits = (first << 18) | (second << 12) | (third << 6) | fourth;
+      decoded += String.fromCharCode((bits >> 16) & 255);
+      if (text.charAt(i + 2) !== '=') decoded += String.fromCharCode((bits >> 8) & 255);
+      if (text.charAt(i + 3) !== '=') decoded += String.fromCharCode(bits & 255);
+    }
+    return decoded;
+  }
+
+  function collectPowVideoCandidates(value, out, depth) {
+    if (depth > 4 || out.length > 32) return;
+    if (typeof value === 'string') {
+      const text = value.trim();
+      if (text && !HEADER_CONTROL.test(text)) out.push(text);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) collectPowVideoCandidates(value[i], out, depth + 1);
+      return;
+    }
+    if (!value || typeof value !== 'object') return;
+    const keys = ['file', 'src', 'source', 'url', 'video', 'media', 'link', 'streamingUrl', 'sources'];
+    for (let i = 0; i < keys.length; i++) {
+      if (Object.prototype.hasOwnProperty.call(value, keys[i])) {
+        collectPowVideoCandidates(value[keys[i]], out, depth + 1);
+      }
+    }
+  }
+
   function resolvePowVideo(body, target) {
-    const text = String(body || '');
+    const text = unpackPackedJs(String(body || ''));
     const candidates = [];
     const file = /["']?file["']?\s*:\s*["']([^"']+)["']/i.exec(text);
     if (file) candidates.push(file[1]);
@@ -913,9 +980,37 @@
     if (source) candidates.push(source[1]);
     const media = extractMediaUrls(text);
     for (let i = 0; i < media.length; i++) candidates.push(media[i]);
-    return candidates.map(function(value) {
+    const jsonBlocks = /<script\b[^>]*\btype\s*=\s*["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
+    let match;
+    while ((match = jsonBlocks.exec(text)) !== null) {
+      const raw = match[1].trim();
+      const decoded = /^[A-Za-z0-9+/=\s]{24,}$/.test(raw) ? decodeBase64(raw) : raw;
+      if (!decoded) continue;
+      try {
+        collectPowVideoCandidates(JSON.parse(decoded), candidates, 0);
+      } catch (error) {
+        void error;
+      }
+    }
+    const encodedCalls = /atob\s*\(\s*["']([A-Za-z0-9+/=\s]{24,})["']\s*\)/gi;
+    while ((match = encodedCalls.exec(text)) !== null) {
+      const decoded = decodeBase64(match[1]);
+      if (!decoded) continue;
+      try {
+        collectPowVideoCandidates(JSON.parse(decoded), candidates, 0);
+      } catch (error) {
+        void error;
+      }
+    }
+    const unique = [];
+    for (let i = 0; i < candidates.length; i++) {
+      if (unique.indexOf(candidates[i]) < 0) unique.push(candidates[i]);
+    }
+    return unique.map(function(value) {
       return absoluteUrl(value, target);
-    }).filter(isMediaUrl);
+    }).filter(function(value) {
+      return isMediaUrl(value) && isPowVideoUrl(value) && isSameHostOrSubdomain(value, hostnameOf(target));
+    });
   }
 
   async function resolveHosted(url, source) {

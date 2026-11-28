@@ -12,6 +12,7 @@ const PLUGIN_PATH = path.join(__dirname, '..', 'areshd', 'plugin.js');
 const PLUGIN_SOURCE = fs.readFileSync(PLUGIN_PATH, 'utf8');
 const BUNDLE_PATH = path.join(__dirname, '..', 'dist', 'dev.sky.skystream.areshd.sky');
 const BASE = 'https://areshd.com/';
+const PROXY_QUERY = '_x_tr_sl=es&_x_tr_tl=en&_x_tr_hl=en';
 const MOVIE_SLUG = 'oppenheimer-el-dilema-de-la-bomba-atomica';
 const SERIE_SLUG = 'ciudad-de-dios-la-lucha-no-para';
 const PLAYER_HTML = (target) => `<html><script>var url = '${target}';</script></html>`;
@@ -104,6 +105,19 @@ function packedScriptHtml(js, radix, words) {
 const MORENCIUS_PACKED_WORDS_62 = Array.from({ length: 37 }, function() { return ''; });
 MORENCIUS_PACKED_WORDS_62[36] = MORENCIUS_DIRECT;
 const MORENCIUS_HTML_62 = packedScriptHtml('A;', 62, MORENCIUS_PACKED_WORDS_62);
+
+const HG_META_REDIRECT_HTML = '<html><head><meta http-equiv="refresh" content="0;url='
+  + HG_REDIRECT + '"></head></html>';
+const HG_PACKED_WORDS_62 = Array.from({ length: 37 }, function() { return ''; });
+HG_PACKED_WORDS_62[36] = HG_DIRECT;
+const HG_PACKED_PLAYER_HTML = packedScriptHtml('A;', 62, HG_PACKED_WORDS_62);
+const API_STREAM_ALIAS_DIRECT = 'https://cdn.example.com/hls/alias-master.m3u8?token=xyz';
+const API_STREAM_ALIAS_BODY = JSON.stringify({
+  streamingUrl: API_STREAM_ALIAS_DIRECT,
+  subtitles: [{ lang: 'es', label: 'Español', file: 'https://cdn.example.com/subs/alias.vtt' }],
+  thumbnail: 'https://cdn.example.com/thumb.jpg',
+  title: 'alias stream'
+});
 
 function countingWebCrypto() {
   const calls = { deriveBits: 0 };
@@ -420,6 +434,28 @@ test('getHome builds movie, series, episode and genre sections from __NEXT_DATA_
   assert.equal(parseState(response.data['Últimos episodios'][0].url).type, 'episode');
   assert.equal(parseState(response.data['Géneros'][0].url).type, 'list');
   assert.deepEqual(calls.get, [BASE]);
+});
+
+test('getHome falls back to HTML proxy when direct request returns HTTP 0', async () => {
+  const proxied = 'https://areshd-com.translate.goog/?' + PROXY_QUERY;
+  const html = Object.assign({}, HTML, {
+    [BASE]: { status: 0, body: '', headers: {} },
+    [proxied]: HTML[BASE]
+  });
+  const sources = [
+    ['source', PLUGIN_SOURCE],
+    ['bundle', readZipEntry(BUNDLE_PATH, 'plugin.js')]
+  ];
+  for (const [label, source] of sources) {
+    const { sandbox, calls } = harness({ source, html });
+    const response = await invoke(sandbox.getHome, []);
+
+    assert.equal(response.success, true, label);
+    assert.equal(response.data['Películas'].length, 1, label);
+    assert.deepEqual(calls.get, [BASE, proxied], label);
+    const proxyCall = calls.getHeaders.find((call) => call.url === proxied);
+    assert.equal(proxyCall.headers.Referer, BASE, label);
+  }
 });
 
 test('getHome exposes real Ver mas links from ARESHD HTML', async () => {
@@ -1206,6 +1242,47 @@ test('loadStreams follows hglink redirects to its media page', async () => {
     assert.equal(response.data[0].url, HG_DIRECT, label);
     assert.ok(calls.get.includes(HG_TARGET), label);
     assert.ok(calls.get.includes(HG_REDIRECT), label);
+  }
+});
+
+test('loadStreams follows hglink mirror redirect with packed player to its media page', async () => {
+  const optionUrl = parseStateUrl('option', {
+    url: HG_TARGET,
+    referer: BASE + 'pelicula/' + MOVIE_SLUG,
+    source: 'Streamwish',
+    quality: 'HD'
+  });
+  const html = Object.assign({}, HTML, {
+    [HG_TARGET]: HG_META_REDIRECT_HTML,
+    [HG_REDIRECT]: HG_PACKED_PLAYER_HTML
+  });
+  for (const [label, source] of HOSTED_SOURCES) {
+    const { sandbox, calls } = harness({ source, html, extractor: async () => [] });
+    const response = await invoke(sandbox.loadStreams, [optionUrl]);
+
+    assert.equal(response.success, true, label);
+    assert.deepEqual(Array.from(response.data, (stream) => stream.url), [HG_DIRECT], label);
+    assert.ok(calls.get.includes(HG_TARGET), label);
+    assert.ok(calls.get.includes(HG_REDIRECT), label);
+  }
+});
+
+test('loadStreams resolves Vidara streamingUrl with subtitles from api stream', async () => {
+  const optionUrl = parseStateUrl('option', {
+    url: API_STREAM_TARGET,
+    referer: BASE + 'pelicula/' + MOVIE_SLUG,
+    source: 'Vidara',
+    quality: 'HD'
+  });
+  const post = { 'https://vidara.to/api/stream': API_STREAM_ALIAS_BODY };
+  const html = Object.assign({}, HTML, { [API_STREAM_TARGET]: '<html></html>' });
+  for (const [label, source] of HOSTED_SOURCES) {
+    const { sandbox, calls } = harness({ source, html, post, extractor: async () => [] });
+    const response = await invoke(sandbox.loadStreams, [optionUrl]);
+
+    assert.equal(response.success, true, label + ': ' + JSON.stringify(response));
+    assert.deepEqual(Array.from(response.data, (stream) => stream.url), [API_STREAM_ALIAS_DIRECT], label);
+    assert.deepEqual(calls.post.map((call) => call.url), ['https://vidara.to/api/stream'], label);
   }
 });
 

@@ -3,6 +3,7 @@
 var siteUrl = "https://www.poseidonhd2.co/";
 var playerHost = "https://player.poseidonhd2.co/";
 var fsHost = "https://fs.www.poseidonhd2.co/";
+var MAX_R_HOPS = 7;
 var proxyHost = "https://r.jina.ai/";
 var HEADER_CONTROL = /[\r\n\x00-\x1F\x7F]/;
 var SKIP_SERVERS = ["plustream", "1fichier"];
@@ -466,25 +467,45 @@ async function postH(hash, referer) {
   return responseLocationOrBody(fallback);
 }
 
-async function resolveFinal(value, option, referer) {
+function sourceValues(value) {
+  var text = String(value == null ? "" : value);
+  var values = [];
+  var sources = /["']?sources["']?\s*:\s*\[([\s\S]*?)\]/i.exec(text);
+  if (sources) {
+    var sourceMatch = /["']?src["']?\s*:\s*["']([^"']+)["']/gi;
+    var match;
+    while ((match = sourceMatch.exec(sources[1])) !== null) values.push(decodeApiUrl(match[1]));
+  }
+  var singles = /["']?(?:url|file|src)["']?\s*:\s*["']([^"']+)["']/gi;
+  var single;
+  while ((single = singles.exec(text)) !== null) values.push(decodeApiUrl(single[1]));
+  var unique = [];
+  for (var i = 0; i < values.length; i++) {
+    if (values[i] && unique.indexOf(values[i]) < 0) unique.push(values[i]);
+  }
+  return unique;
+}
+
+async function resolveFinal(value, option, referer, depth) {
+  var hops = Number(depth) || 0;
+  if (hops >= MAX_R_HOPS) return [];
   var text = String(value == null ? "" : value).trim();
   if (!text) return [];
-  var urlMatch = /"url"\s*:\s*"([^"]+)"/i.exec(text);
-  if (urlMatch) {
-    text = decodeApiUrl(urlMatch[1]);
-  } else {
-    var firstHttp = /(https?:\/\/[^\s<>"']+)/i.exec(text);
-    if (firstHttp) text = firstHttp[1];
+  var sources = sourceValues(text);
+  if (sources.length) {
+    var resolvedSources = [];
+    for (var i = 0; i < sources.length; i++) {
+      var sourceStreams = await resolveFinal(sources[i], option, referer, hops + 1);
+      for (var j = 0; j < sourceStreams.length; j++) resolvedSources.push(sourceStreams[j]);
+    }
+    return resolvedSources;
   }
+  var firstHttp = /(https?:\/\/[^\s<>"']+)/i.exec(text);
+  if (firstHttp) text = firstHttp[1];
   var playerH = isAllowedPlayerUrl(text) ? /[?&]h=([^&"'\s<>]+)/i.exec(text) : null;
-  if (playerH) return resolveFinal(await postH(playerH[1], referer), option, referer);
+  if (playerH) return resolveFinal(await postH(playerH[1], referer), option, referer, hops + 1);
   var indexMatch = /\/index\.php[^"'\s<>]*[?&]h=([^"'\s&<>]+)/i.exec(text);
-  if (indexMatch) return resolveFinal(await postH(indexMatch[1], referer), option, referer);
-  var parsed = parsedUrl(text);
-  if (parsed && !isUnsafeUrl(text) && !isMediaUrl(text)) {
-    var fileMatch = /"file"\s*:\s*"([^"]+)"/i.exec(text);
-    if (fileMatch) text = decodeApiUrl(fileMatch[1]);
-  }
+  if (indexMatch) return resolveFinal(await postH(indexMatch[1], referer), option, referer, hops + 1);
   text = stripTags(text).trim();
   if (!text) return [];
   return resolveTarget(absoluteUrl(text, referer), option, referer);
@@ -499,6 +520,15 @@ async function resolvePlayer(playerUrl, referer, option) {
   var varMatch = /var\s+url\s*=\s*["']([^"']+)["']/i.exec(body)
     || /let\s+url\s*=\s*["']([^"']+)["']/i.exec(body);
   if (varMatch) return resolveTarget(absoluteUrl(varMatch[1], playerUrl), option, playerUrl);
+  var bodySources = sourceValues(body);
+  if (bodySources.length) {
+    var sourceStreams = [];
+    for (var sourceIndex = 0; sourceIndex < bodySources.length; sourceIndex++) {
+      var streams = await resolveTarget(absoluteUrl(bodySources[sourceIndex], playerUrl), option, playerUrl);
+      for (var streamIndex = 0; streamIndex < streams.length; streamIndex++) sourceStreams.push(streams[streamIndex]);
+    }
+    if (sourceStreams.length) return sourceStreams;
+  }
   var fileMatch = /"file"\s*:\s*"([^"]+)"[\s\S]{0,180}?"type"\s*:\s*"(?:hls|mp4|m3u8|application\/x-mpegurl)"/i.exec(body)
     || /"file"\s*:\s*"([^"]+)"/i.exec(body);
   if (fileMatch) return resolveTarget(absoluteUrl(fileMatch[1], playerUrl), option, playerUrl);
