@@ -17,6 +17,10 @@ const SERIE_SLUG = 'ciudad-de-dios-la-lucha-no-para';
 const PLAYER_HTML = (target) => `<html><script>var url = '${target}';</script></html>`;
 const HOSTED_TARGET = 'https://doodstream.com/e/hosted123';
 const HOSTED_DIRECT = 'https://cdn.example.com/dood-hosted.mp4';
+const CONTROL_PLAYER_URL = BASE + 'player-control';
+const CONTROL_TARGET = 'https://doodstream.com/e/probe\r\nX-Injected: yes';
+const CONTROL_MD5_URL = 'https://doodstream.com/pass_md5/abc';
+const CONTROL_DIRECT = 'https://cdn.example.com/control.mp4?';
 const HOSTED_PLAYER_HTML = `<html><script>var url = '${HOSTED_TARGET}';</script><script>jwplayer("player").setup({ sources: [{ file: "${HOSTED_DIRECT}", type: "video/mp4" }] });</script></html>`;
 const SKIPPED_TARGET = 'https://www.youtube.com/watch?v=abc123';
 const TRACKER_TARGET = 'https://tracker.example/click?to=clip.mp4';
@@ -66,6 +70,40 @@ const VOE_UNSOLVABLE_CHALLENGE_BODY = JSON.stringify({
   },
   signature: 'cafebabe'
 });
+const MORENCIUS_TARGET = 'https://morencius.com/embed/4y9169n9jbsv';
+const MORENCIUS_DIRECT = 'https://morencius.com/stream/6Au9nf3k_7IFq7VN4hU1UA/hjkrhuihghfvu/1795594426/44075984/master.m3u8';
+const MORENCIUS_FALLBACK = 'https://cdn.example.com/hls/fallback.m3u8';
+const MORENCIUS_PACKED_JS = 'a b={c:"d",e:"f"};';
+const MORENCIUS_PACKED_WORDS = [
+  '', '', '', '', '', '', '', '', '', '',
+  'var', 'links', 'hls4', MORENCIUS_DIRECT, 'hls3', MORENCIUS_FALLBACK
+];
+const MORENCIUS_HTML = '<html><script>eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};'
+  + "if(!''.replace(/^/,String)){while(c--)d[e(c)]=k[c]||e(c)}"
+  + "k=[function(e){return d[e]}];e=function(){return '\\w+'};c=1}"
+  + "while(c--){if(k[c])p=p.replace(new RegExp('\\b'+e(c)+'\\b','g'),k[c])}"
+  + "return p}('" + MORENCIUS_PACKED_JS + "',36,16,'" + MORENCIUS_PACKED_WORDS.join('|')
+  + "'.split('|'),0,{}))</script></html>";
+const HG_TARGET = 'https://hglink.to/e/dst6yp14t5ph';
+const HG_REDIRECT = 'https://hanerix.com/e/dst6yp14t5ph';
+const HG_DIRECT = 'https://cdn.example.com/hglink/master.m3u8';
+const HG_REDIRECT_HTML = '<html><script>window.location.href = "' + HG_REDIRECT + '";</script></html>';
+const HG_PLAYER_HTML = '<html><script>jwplayer("vplayer").setup({sources:[{file:"'
+  + HG_DIRECT + '",type:"hls"}]});</script></html>';
+const HG_LOOKALIKE = 'https://hglink.to.evil.example/e/dst6yp14t5ph';
+
+function packedScriptHtml(js, radix, words) {
+  return '<html><script>eval(function(p,a,c,k,e,d){e=function(c){return c<36?c.toString(36):String.fromCharCode(c+29)};'
+    + "if(!''.replace(/^/,String)){while(c--)d[e(c)]=k[c]||e(c)}"
+    + "k=[function(e){return d[e]}];e=function(){return '\\w+'};c=1}"
+    + "while(c--){if(k[c])p=p.replace(new RegExp('\\b'+e(c)+'\\b','g'),k[c])}"
+    + "return p}('" + js + "'," + radix + ',' + words.length + ",'" + words.join('|')
+    + "'.split('|'),0,{}))</script></html>";
+}
+
+const MORENCIUS_PACKED_WORDS_62 = Array.from({ length: 37 }, function() { return ''; });
+MORENCIUS_PACKED_WORDS_62[36] = MORENCIUS_DIRECT;
+const MORENCIUS_HTML_62 = packedScriptHtml('A;', 62, MORENCIUS_PACKED_WORDS_62);
 
 function countingWebCrypto() {
   const calls = { deriveBits: 0 };
@@ -173,7 +211,7 @@ function episodeEntry(season, episode) {
 
 function createHarness(options) {
   const config = options || {};
-  const calls = { get: [], extract: [], post: [] };
+  const calls = { get: [], getHeaders: [], extract: [], post: [] };
   const sandbox = {
     manifest: {
       packageName: 'dev.sky.skystream.areshd',
@@ -191,8 +229,9 @@ function createHarness(options) {
     clearTimeout,
     URL,
     parse_html: async () => [],
-    http_get: async (url) => {
+    http_get: async (url, headers) => {
       calls.get.push(url);
+      calls.getHeaders.push({ url, headers: headers || {} });
       const fixture = (config.html || {})[url];
       if (!fixture) return { status: 404, body: '', headers: {} };
       if (typeof fixture === 'string') return { status: 200, body: fixture, headers: {} };
@@ -383,6 +422,35 @@ test('getHome builds movie, series, episode and genre sections from __NEXT_DATA_
   assert.deepEqual(calls.get, [BASE]);
 });
 
+test('getHome exposes real Ver mas links from ARESHD HTML', async () => {
+  const html = Object.assign({}, HTML, {
+    [BASE]: HTML[BASE] + '<div><a class="btn btn-info" href="/episodios">Ver mas</a>'
+      + '<a class="btn btn-info" href="/peliculas/pagina/2">Ver mas</a></div>'
+  });
+  const sources = [
+    ['source', PLUGIN_SOURCE],
+    ['bundle', readZipEntry(BUNDLE_PATH, 'plugin.js')]
+  ];
+  for (const [label, source] of sources) {
+    const { sandbox, calls } = harness({ source, html });
+    const response = await invoke(sandbox.getHome, []);
+
+    assert.equal(response.success, true, label);
+    const movies = response.data['Películas'];
+    assert.equal(movies.length, 2, label);
+    assert.equal(movies[1].title, 'Ver más', label);
+    assert.equal(movies[1].type, 'other', label);
+    assert.equal(parseState(movies[1].url).type, 'list', label);
+    assert.equal(parseState(movies[1].url).url, BASE + 'peliculas/pagina/2', label);
+
+    const episodes = response.data['Últimos episodios'];
+    assert.equal(episodes.length, 2, label);
+    assert.equal(episodes[1].title, 'Ver más', label);
+    assert.equal(parseState(episodes[1].url).url, BASE + 'episodios', label);
+    assert.deepEqual(calls.get, [BASE], label);
+  }
+});
+
 test('search maps ARESHD search results and skips empty queries', async () => {
   const { sandbox, calls } = harness();
   const response = await invoke(sandbox.search, ['oppenheimer', 1]);
@@ -462,6 +530,63 @@ test('load resolves hosted media without an external extractor', async () => {
   assert.deepEqual(Array.from(calls.extract), []);
 });
 
+const SSRF_SOURCES = [
+  ['source', PLUGIN_SOURCE],
+  ['bundle', readZipEntry(BUNDLE_PATH, 'plugin.js')]
+];
+
+test('loadStreams rechaza targets con caracteres de control', async () => {
+  const html = {
+    [CONTROL_PLAYER_URL]: { status: 200, body: PLAYER_HTML(CONTROL_TARGET) },
+    [CONTROL_TARGET]: { status: 200, body: '/pass_md5/abc' },
+    [CONTROL_MD5_URL]: { status: 200, body: CONTROL_DIRECT }
+  };
+  for (const [label, source] of SSRF_SOURCES) {
+    const { sandbox, calls } = harness({ source, html, extractor: async () => [] });
+    const response = await invoke(sandbox.loadStreams, [parseStateUrl('option', {
+      url: CONTROL_PLAYER_URL,
+      referer: BASE + 'pelicula/' + MOVIE_SLUG,
+      source: 'Doodstream (Español)'
+    })]);
+
+    assert.equal(response.success, true, label);
+    assert.deepEqual(Array.from(response.data, (stream) => stream.url), [], label);
+    assert.ok(!calls.get.includes(CONTROL_TARGET), label);
+    assert.deepEqual(calls.extract, [], label);
+  }
+});
+
+test('loadStreams rechaza hosts privados', async () => {
+  const privateUrls = [
+    'http://127.0.0.1/secret.mp4',
+    'http://169.254.169.254/latest/meta-data',
+    'http://2130706433/latest/meta-data',
+    'http://0x7f000001/latest/meta-data',
+    'http://localhost./secret.mp4',
+    'http://foo.localhost./secret.mp4',
+    'http://[::ffff:7f00:1]/secret.mp4',
+    'http://[0:0:0:0:0:ffff:7f00:1]/secret.mp4',
+    'http://192.0.2.1/secret.mp4',
+    'http://198.51.100.1/secret.mp4',
+    'http://203.0.113.1/secret.mp4',
+    'http://224.0.0.1/secret.mp4',
+    '//127.0.0.1/x',
+    'http://127.0.0.1:99999/x',
+    'javascript:alert(1)',
+    'file:///etc/passwd'
+  ];
+  for (const [label, source] of SSRF_SOURCES) {
+    for (const url of privateUrls) {
+      const { sandbox, calls } = harness({ source });
+      const response = await invoke(sandbox.loadStreams, [url]);
+      assert.equal(response.success, true, `${label}: ${url}`);
+      assert.deepEqual(Array.from(response.data, (stream) => stream.url), [], `${label}: ${url}`);
+      assert.deepEqual(calls.get, [], `${label}: ${url}`);
+      assert.deepEqual(calls.extract, [], `${label}: ${url}`);
+    }
+  }
+});
+
 test('load skips unsupported player targets', async () => {
   const html = htmlForDetail(detailWithVideos({
     latino: [{ cyberlocker: 'youtube', result: BASE + 'player-skip' }]
@@ -507,6 +632,51 @@ test('load ignores extractor results without absolute media URLs', async () => {
     Array.from(response.data.map((stream) => stream.url)),
     ['https://cdn.example.com/extracted.mp4']
   );
+});
+
+test('load sanea nombres de headers del extractor', async () => {
+  const { sandbox } = harness(async () => [{
+    url: 'https://cdn.example.com/extracted.mp4',
+    headers: {
+      'X\r\nX-Injected: yes': '1',
+      'Referer': 'ok\r\nX-Injected: yes'
+    }
+  }]);
+  const response = await invoke(sandbox.loadStreams, [parseStateUrl('option', {
+    url: BASE + 'player-extractor',
+    referer: BASE + 'pelicula/' + MOVIE_SLUG,
+    source: 'Doodstream (Español)'
+  })]);
+
+  assert.equal(response.success, true);
+  assert.equal(response.data.length, 1);
+  const headers = response.data[0].headers;
+  assert.ok(Object.keys(headers).every((key) => !/[\r\n\x00-\x1F\x7F]/.test(key)));
+  assert.ok(Object.values(headers).every((value) => !/[\r\n\x00-\x1F\x7F]/.test(String(value))));
+});
+
+test('bundled plugin sanea nombres de headers del extractor', async () => {
+  const { sandbox } = harness({
+    source: readZipEntry(BUNDLE_PATH, 'plugin.js'),
+    extractor: async () => [{
+      url: 'https://cdn.example.com/extracted.mp4',
+      headers: {
+        'X\r\nX-Injected: yes': '1',
+        'Referer': 'ok\r\nX-Injected: yes'
+      }
+    }]
+  });
+  const response = await invoke(sandbox.loadStreams, [parseStateUrl('option', {
+    url: BASE + 'player-extractor',
+    referer: BASE + 'pelicula/' + MOVIE_SLUG,
+    source: 'Doodstream (Español)'
+  })]);
+
+  assert.equal(response.success, true);
+  assert.equal(response.data.length, 1);
+  const headers = response.data[0].headers;
+  assert.ok(Object.keys(headers).every((key) => !/[\r\n\x00-\x1F\x7F]/.test(key)));
+  assert.ok(Object.values(headers).every((value) => !/[\r\n\x00-\x1F\x7F]/.test(String(value))));
 });
 
 test('loadStreams rejects relative media targets', async () => {
@@ -925,11 +1095,19 @@ test('loadStreams resolves an option state URL', async () => {
 });
 
 test('load rejects non-http URLs', async () => {
-  const { sandbox } = harness();
-  const response = await invoke(sandbox.load, ['not-a-url']);
+  const urls = [
+    'not-a-url',
+    'sky:movie?url=not-a-url',
+    'sky:list?url=not-a-url',
+    'sky:option?url=not-a-url'
+  ];
+  for (const url of urls) {
+    const { sandbox } = harness();
+    const response = await invoke(sandbox.load, [url]);
 
-  assert.equal(response.success, false);
-  assert.equal(response.errorCode, 'LOAD_ERROR');
+    assert.equal(response.success, false, url);
+    assert.equal(response.errorCode, 'LOAD_ERROR', url);
+  }
 });
 
 test('load tolerates malformed state query values', async () => {
@@ -939,6 +1117,117 @@ test('load tolerates malformed state query values', async () => {
 
   assert.equal(response.success, true);
   assert.equal(response.data.type, 'other');
+});
+
+const HOSTED_SOURCES = [
+  ['source', PLUGIN_SOURCE],
+  ['bundle', readZipEntry(BUNDLE_PATH, 'plugin.js')]
+];
+
+test('loadStreams accepts a hosted VOE URL directly from an option state', async () => {
+  const optionUrl = parseStateUrl('option', {
+    url: VOE_TARGET,
+    referer: BASE + 'pelicula/' + MOVIE_SLUG,
+    source: 'Voesx',
+    quality: 'FULL_HD'
+  });
+  const html = Object.assign({}, HTML, {
+    [VOE_TARGET]: VOE_REDIRECT_HTML,
+    [VOE_CHALLENGE_URL]: VOE_CHALLENGE_BODY
+  });
+  for (const [label, source] of HOSTED_SOURCES) {
+    const { sandbox, calls } = harness({
+      source,
+      html,
+      post: { [VOE_REDIRECT_TARGET]: VOE_VERIFIED_HTML },
+      extractor: async () => []
+    });
+    const response = await invoke(sandbox.loadStreams, [optionUrl]);
+
+    assert.equal(response.success, true, label);
+    assert.deepEqual(Array.from(response.data, (stream) => stream.url), [VOE_DIRECT], label);
+    assert.ok(calls.get.includes(VOE_TARGET), label);
+    assert.equal(calls.post.length, 1, label);
+  }
+});
+
+test('loadStreams decodes packed morencius (VidHide) embeds', async () => {
+  const optionUrl = parseStateUrl('option', {
+    url: MORENCIUS_TARGET,
+    referer: BASE + 'pelicula/' + MOVIE_SLUG,
+    source: 'VidHide',
+    quality: 'FULL_HD'
+  });
+  const html = Object.assign({}, HTML, { [MORENCIUS_TARGET]: MORENCIUS_HTML });
+  for (const [label, source] of HOSTED_SOURCES) {
+    const { sandbox, calls } = harness({ source, html, extractor: async () => [] });
+    const response = await invoke(sandbox.loadStreams, [optionUrl]);
+
+    assert.equal(response.success, true, label);
+    assert.ok(response.data.length >= 1, label);
+    assert.equal(response.data[0].url, MORENCIUS_DIRECT, label);
+    assert.ok(calls.get.includes(MORENCIUS_TARGET), label);
+  }
+});
+
+test('loadStreams decodes base-62 P.A.C.K.E.R. payloads', async () => {
+  const optionUrl = parseStateUrl('option', {
+    url: MORENCIUS_TARGET,
+    referer: BASE + 'pelicula/' + MOVIE_SLUG,
+    source: 'VidHide',
+    quality: 'FULL_HD'
+  });
+  const html = Object.assign({}, HTML, { [MORENCIUS_TARGET]: MORENCIUS_HTML_62 });
+  for (const [label, source] of HOSTED_SOURCES) {
+    const { sandbox } = harness({ source, html, extractor: async () => [] });
+    const response = await invoke(sandbox.loadStreams, [optionUrl]);
+
+    assert.equal(response.success, true, label);
+    assert.equal(response.data[0].url, MORENCIUS_DIRECT, label);
+  }
+});
+
+test('loadStreams follows hglink redirects to its media page', async () => {
+  const optionUrl = parseStateUrl('option', {
+    url: HG_TARGET,
+    referer: BASE + 'pelicula/' + MOVIE_SLUG,
+    source: 'Streamwish',
+    quality: 'HD'
+  });
+  const html = Object.assign({}, HTML, {
+    [HG_TARGET]: HG_REDIRECT_HTML,
+    [HG_REDIRECT]: HG_PLAYER_HTML
+  });
+  for (const [label, source] of HOSTED_SOURCES) {
+    const { sandbox, calls } = harness({ source, html, extractor: async () => [] });
+    const response = await invoke(sandbox.loadStreams, [optionUrl]);
+
+    assert.equal(response.success, true, label);
+    assert.equal(response.data[0].url, HG_DIRECT, label);
+    assert.ok(calls.get.includes(HG_TARGET), label);
+    assert.ok(calls.get.includes(HG_REDIRECT), label);
+  }
+});
+
+test('loadStreams rejects hglink redirects to lookalike hosts', async () => {
+  const optionUrl = parseStateUrl('option', {
+    url: HG_TARGET,
+    referer: BASE + 'pelicula/' + MOVIE_SLUG,
+    source: 'Streamwish',
+    quality: 'HD'
+  });
+  const html = Object.assign({}, HTML, {
+    [HG_TARGET]: '<html><script>window.location.href = "' + HG_LOOKALIKE + '";</script></html>',
+    [HG_LOOKALIKE]: HG_PLAYER_HTML
+  });
+  for (const [label, source] of HOSTED_SOURCES) {
+    const { sandbox, calls } = harness({ source, html, extractor: async () => [] });
+    const response = await invoke(sandbox.loadStreams, [optionUrl]);
+
+    assert.equal(response.success, true, label);
+    assert.equal(Array.from(response.data).length, 0, label);
+    assert.ok(!calls.get.includes(HG_LOOKALIKE), label);
+  }
 });
 
 function parseStateUrl(type, payload) {

@@ -1,0 +1,16 @@
+{
+  "packageName": "dev.sky.skystream.poseidonhd",
+  "name": "PoseidonHD",
+  "version": 1,
+  "baseUrl": "https://www.poseidonhd2.co/",
+  "description": "Películas y series en español de PoseidonHD",
+  "authors": [],
+  "languages": ["es"],
+  "categories": ["Movie", "TVShow"],
+  "domains": [
+    {
+      "name": "PoseidonHD",
+      "url": "https://www.poseidonhd2.co/"
+    }
+  ]
+}

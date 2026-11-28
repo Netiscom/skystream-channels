@@ -3,4 +3,6 @@ node_modules/
 .DS_Store
 *.log
 .env
-package-lock.json
+repo.lan.json
+dist/plugins.lan.json
+memory/

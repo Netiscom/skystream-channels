@@ -2,12 +2,69 @@
   const DEFAULT_BASE = 'https://areshd.com/';
   const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36';
   const MEDIA_URL = /\.(?:mp4|m4v|mkv|webm|avi|mov|m3u8)(?:[?#]|$)/i;
-  const HOSTED_URL = /(?:doodstream|dood\.(?:la|pm|so|to|ws|cloud|video|play)|playmogo|voe|voesx|caseyseemavoid|streamwish|vidhide|filemoon|bysejikuar|uqload|streamtape|waaw|netu|vidara|czzbgnw)/i;
+  const HOSTED_URL = /(?:doodstream|dood\.(?:la|pm|so|to|ws|cloud|video|play)|playmogo|voe|voesx|caseyseemavoid|streamwish|vidhide|morencius|hglink|hgcloud|hanerix|audinifer|vibuxer|hgplaycdn|hglamioz|niramirus|playnixes|medixiru|filemoon|bysejikuar|uqload|streamtape|waaw|netu|vidara|czzbgnw)/i;
   const SKIP_TARGET = /(?:youtube|youtu\.be|plustream|cinestart|okru|ok\.ru|vk\.com|facebook|instagram|tiktok|telegram)/i;
+  const HEADER_CONTROL = /[\r\n\x00-\x1F\x7F]/;
+  function isPrivateIpv4(host) {
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return false;
+    const parts = host.split('.').map(Number);
+    if (parts.some((part) => part > 255)) return true;
+    const first = parts[0];
+    const second = parts[1];
+    const third = parts[2];
+    return first === 0 || first === 10 || first === 127 ||
+      (first === 100 && second >= 64 && second <= 127) ||
+      (first === 169 && second === 254) ||
+      (first === 172 && second >= 16 && second <= 31) ||
+      (first === 192 && (second === 0 || second === 168)) ||
+      (first === 192 && second === 88 && third === 99) ||
+      (first === 198 && (second === 18 || second === 19 || (second === 51 && third === 100))) ||
+      (first === 203 && second === 0 && third === 113) ||
+      first >= 224;
+  }
+
+  function normalizeHost(host) {
+    let value = String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    if (!value || value.indexOf('%') !== -1) return '';
+    const mappedDotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(value);
+    if (mappedDotted) value = mappedDotted[1];
+    const mappedHex = /^(?:::ffff:|(?:0+:){5}ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(value);
+    if (mappedHex) {
+      const high = parseInt(mappedHex[1], 16);
+      const low = parseInt(mappedHex[2], 16);
+      value = [high >> 8, high & 255, low >> 8, low & 255].join('.');
+    }
+    if (/^(?:0x[0-9a-f]+|\d+)$/i.test(value)) {
+      const numeric = /^0x/i.test(value) ? parseInt(value, 16) : Number(value);
+      if (!Number.isFinite(numeric) || numeric < 0 || numeric > 0xffffffff) return '';
+      value = [(numeric >>> 24) & 255, (numeric >>> 16) & 255, (numeric >>> 8) & 255, numeric & 255].join('.');
+    }
+    return value;
+  }
+
+  function isUnsafeUrl(value) {
+    const text = String(value || '').trim();
+    if (!text || HEADER_CONTROL.test(text)) return true;
+    let parsed;
+    try {
+      parsed = new URL(text);
+    } catch (error) {
+      void error;
+      return true;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return true;
+    if (parsed.username || parsed.password) return true;
+    const host = normalizeHost(parsed.hostname);
+    if (!host) return true;
+    if (host === 'localhost' || host.endsWith('.localhost') ||
+        host.endsWith('.local') || host.endsWith('.internal')) return true;
+    if (host === '::' || host === '::1' || isPrivateIpv4(host)) return true;
+    return /^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]|2001:0?db8)/i.test(host);
+  }
 
   function isMediaUrl(value) {
     const raw = String(value || '').trim();
-    if (!/^https?:\/\//i.test(raw)) return false;
+    if (!/^https?:\/\//i.test(raw) || isUnsafeUrl(raw)) return false;
     const path = raw.replace(/^https?:\/\/[^/]+/i, '').split(/[?#]/)[0];
     return MEDIA_URL.test(path);
   }
@@ -45,7 +102,9 @@
   }
 
   function originOf(url) {
-    const match = /^(https?:\/\/[^/]+)/i.exec(String(url || ''));
+    const text = String(url || '');
+    if (HEADER_CONTROL.test(text)) return DEFAULT_BASE.replace(/\/+$/, '');
+    const match = /^(https?:\/\/[^\s/?#]+)/i.exec(text);
     return match ? match[1] : DEFAULT_BASE.replace(/\/+$/, '');
   }
 
@@ -56,18 +115,28 @@
   }
 
   function makeHeaders(referer, extra) {
-    return Object.assign({
+    const headers = {
       'User-Agent': USER_AGENT,
       'Referer': originOf(referer) + '/'
-    }, extra || {});
+    };
+    const overrides = extra || {};
+    Object.keys(overrides).forEach(function(key) {
+      const value = String(overrides[key]);
+      if (!HEADER_CONTROL.test(key) && !HEADER_CONTROL.test(value)) headers[key] = value;
+    });
+    return headers;
   }
 
   function absoluteUrl(value, base) {
     const raw = String(value || '').replace(/\\\//g, '/').trim();
-    if (/^https?:\/\//i.test(raw)) return raw;
-    if (/^\/\//.test(raw)) return 'https:' + raw;
+    if (HEADER_CONTROL.test(raw)) return '';
+    if (/^https?:\/\//i.test(raw)) return isUnsafeUrl(raw) ? '' : raw;
+    if (/^\/\//.test(raw)) {
+      const resolved = 'https:' + raw;
+      return isUnsafeUrl(resolved) ? '' : resolved;
+    }
     const origin = /^(https?:\/\/[^/]+)/i.exec(String(base || ''));
-    if (!origin) return '';
+    if (!origin || isUnsafeUrl(origin[1])) return '';
     if (/^\//.test(raw)) return origin[1] + raw;
     return origin[1] + '/' + raw.replace(/^\.\//, '');
   }
@@ -123,6 +192,7 @@
   const VOE_POW_TIME_BUDGET_MS = 5000;
   const VOE_POW_MAX_ATTEMPTS = 4096;
   const VOE_POW_MAX_PREFIX_LENGTH = 4;
+  const PACKED_SCRIPT = /eval\(\s*function\s*\(\s*p\s*,\s*a\s*,\s*c\s*,\s*k\s*,\s*e\s*,\s*d\s*\)\s*\{[\s\S]*?\}\s*\(\s*'((?:\\.|[^'\\])*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'((?:\\.|[^'\\])*)'\s*\.\s*split\(\s*'\|'\s*\)\s*,/gi;
 
   function rotr32(value, bits) {
     return (value >>> bits) | (value << (32 - bits));
@@ -508,6 +578,10 @@
     return /^(?:www\.)?(?:voe\.(?:sx|com|net|to)|voesx(?:\.com)?|caseyseemavoid(?:\.(?:com|net|to))?)$/i.test(host);
   }
 
+  function isMorenciusTarget(target) {
+    return /^(?:www\.)?morencius\.com$/i.test(hostnameOf(target));
+  }
+
   function captchaForm(body) {
     const forms = String(body || '').match(/<form\b[^>]*>[\s\S]*?<\/form>/gi) || [];
     for (let i = 0; i < forms.length; i++) {
@@ -645,6 +719,7 @@
   }
 
   async function request(url, extraHeaders) {
+    if (isUnsafeUrl(url)) return { status: 0, body: '', headers: {} };
     const response = await http_get(url, makeHeaders(url, extraHeaders));
     return {
       status: Number((response && response.status) || 0),
@@ -660,6 +735,7 @@
   }
 
   async function httpPost(url, headers, body) {
+    if (isUnsafeUrl(url)) throw new Error('URL no válida');
     if (typeof http_post !== 'function') throw new Error('http_post unavailable');
     const response = await http_post(url, headers, body);
     const status = Number((response && response.status) || 0);
@@ -782,6 +858,38 @@
     });
   }
 
+  function homeMoreItems(html, base) {
+    const result = { movies: [], series: [], episodes: [] };
+    const seen = {};
+    const anchors = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+    const source = String(html || '');
+    let match;
+    while ((match = anchors.exec(source)) !== null) {
+      const label = clean(match[2].replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, ' '));
+      if (!/^ver\s*m[aá]s$/i.test(label)) continue;
+      const href = /\bhref\s*=\s*(["'])([\s\S]*?)\1/i.exec(match[1]);
+      if (!href) continue;
+      const target = absoluteUrl(href[2], base);
+      if (!target || seen[target]) continue;
+      let section = '';
+      if (/\/peliculas(?:\/|$)/i.test(target)) section = 'Películas';
+      else if (/\/series(?:\/|$)/i.test(target)) section = 'Series';
+      else if (/\/episodios(?:\/|$)/i.test(target)) section = 'Últimos episodios';
+      if (!section) continue;
+      seen[target] = true;
+      const key = section === 'Películas' ? 'movies' : (section === 'Series' ? 'series' : 'episodes');
+      result[key].push(new MultimediaItem({
+        title: 'Ver más',
+        url: stateUrl('list', { url: target, title: section }),
+        posterUrl: '',
+        type: 'other',
+        description: 'Cargar más resultados de ' + section.toLowerCase(),
+        headers: makeHeaders(target)
+      }));
+    }
+    return result;
+  }
+
   function pageNumber(url) {
     const match = /\/pagina\/(\d+)\/?/i.exec(String(url || ''));
     return match ? Number(match[1]) : 1;
@@ -845,7 +953,7 @@
       url: data.url,
       source: data.source || data.name || fallback.source || 'ARESHD',
       quality: data.quality || fallback.quality || 'HD',
-      headers: Object.assign(makeHeaders(referer), data.headers || {})
+      headers: makeHeaders(referer, data.headers || {})
     });
   }
 
@@ -876,6 +984,86 @@
       result.push(media);
     }
     return result;
+  }
+
+  function decodeJsStringLiteral(value) {
+    return String(value || '').replace(/\\(?:x([0-9a-f]{2})|u([0-9a-f]{4})|(.))/gi, function(_, hex2, hex4, char) {
+      if (hex2) return String.fromCharCode(parseInt(hex2, 16));
+      if (hex4) return String.fromCharCode(parseInt(hex4, 16));
+      if (char === 'n') return '\n';
+      if (char === 'r') return '\r';
+      if (char === 't') return '\t';
+      return char;
+    });
+  }
+
+  function packedKey(index, radix) {
+    const base = Number(radix) || 36;
+    if (base <= 36) return index.toString(base);
+    if (index >= base) return packedKey(Math.floor(index / base), base) + packedKey(index % base, base);
+    return index > 35 ? String.fromCharCode(index + 29) : index.toString(36);
+  }
+
+  function unpackPackedScripts(body) {
+    const source = String(body || '');
+    const decoded = [];
+    let match;
+    PACKED_SCRIPT.lastIndex = 0;
+    while ((match = PACKED_SCRIPT.exec(source)) !== null) {
+      const packed = decodeJsStringLiteral(match[1]);
+      const radix = Number(match[2]) || 36;
+      const words = decodeJsStringLiteral(match[4]).split('|');
+      const count = Math.min(Number(match[3]) || 0, words.length);
+      const replacements = Object.create(null);
+      for (let i = 0; i < count; i++) {
+        const key = packedKey(i, radix);
+        replacements[key] = words[i] || key;
+      }
+      decoded.push(packed.replace(/\b[0-9A-Za-z]+\b/g, function(token) {
+        return Object.prototype.hasOwnProperty.call(replacements, token) ? replacements[token] : token;
+      }));
+    }
+    if (!decoded.length) return source;
+    PACKED_SCRIPT.lastIndex = 0;
+    return source.replace(PACKED_SCRIPT, '') + '\n' + decoded.join('\n');
+  }
+
+  function collectMediaCandidates(body, target) {
+    return mediaCandidates(unpackPackedScripts(body), target);
+  }
+
+  function isHglinkTarget(target) {
+    const host = hostnameOf(target);
+    return /^(?:www\.)?(?:hglink\.to|hgcloud\.to|hanerix\.com|audinifer\.com|vibuxer\.com|hgplaycdn\.com|hglamioz\.com|niramirus\.com|playnixes\.com|medixiru\.com)$/i.test(host);
+  }
+
+  async function resolveHglink(target, option, referer) {
+    if (!isHglinkTarget(target)) return [];
+    let current = target;
+    const seen = {};
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (!/^https?:\/\//i.test(current) || seen[current]) break;
+      seen[current] = true;
+      let response;
+      try {
+        response = await request(current, { Referer: target });
+      } catch (error) {
+        void error;
+        break;
+      }
+      if (Number((response && response.status) || 0) >= 400) break;
+      const candidates = collectMediaCandidates(response.body, current);
+      if (candidates.length) {
+        const headers = makeHeaders(current, { Referer: current });
+        return candidates.map(function(url) {
+          return streamFrom({ url: url, headers: headers }, option, referer);
+        });
+      }
+      const redirect = extractVoeRedirect(response.body);
+      if (!redirect || redirect === current || seen[redirect] || !isHglinkTarget(redirect)) break;
+      current = redirect;
+    }
+    return [];
   }
 
   function isApiStreamHost(target) {
@@ -925,6 +1113,8 @@
       const voeStreams = await resolveVoe(target, option, referer);
       if (voeStreams.length) return voeStreams;
     }
+    const hglinkStreams = await resolveHglink(target, option, referer);
+    if (hglinkStreams.length) return hglinkStreams;
     const response = await httpGet(target, { Referer: target });
     const body = String((response && response.body) || response || '');
     const candidates = [];
@@ -942,7 +1132,7 @@
         }
       }
     }
-    const media = mediaCandidates(body, target);
+    const media = collectMediaCandidates(body, target);
     for (let i = 0; i < media.length; i++) candidates.push(media[i]);
     const headers = makeHeaders(target, { Referer: target });
     const streams = [];
@@ -959,11 +1149,12 @@
   async function resolveOption(option, referer) {
     if (!option) return [];
     const playerUrl = option.result || option.url;
-    if (!playerUrl) return [];
-    const response = await httpGet(playerUrl);
-    const match = /var\s+url\s*=\s*['"]([^'"]+)['"]/i.exec(response);
-    const target = match ? decode(match[1]) : '';
-    if (!target || SKIP_TARGET.test(target)) return [];
+    if (!playerUrl || isUnsafeUrl(playerUrl)) return [];
+    const directHosted = (isVoeTarget(playerUrl) || isMorenciusTarget(playerUrl) || isHglinkTarget(playerUrl)) && !SKIP_TARGET.test(playerUrl);
+    const response = directHosted ? '' : await httpGet(playerUrl);
+    const match = directHosted ? null : /var\s+url\s*=\s*['"]([^'"]+)['"]/i.exec(response);
+    const target = match ? decode(match[1]) : (directHosted ? playerUrl : '');
+    if (!target || SKIP_TARGET.test(target) || isUnsafeUrl(target)) return [];
     if (isMediaUrl(target)) return [streamFrom({ url: target }, option, referer)];
     if (/^https?:\/\//i.test(target)) {
       try {
@@ -1110,11 +1301,13 @@
   async function getHome(cb) {
     try {
       const base = normalizeBase() + '/';
-      const props = nextData(await httpGet(base));
+      const html = await httpGet(base);
+      const props = nextData(html);
+      const more = homeMoreItems(html, base);
       const data = {
-        'Películas': (props.movies || []).map(function(entry) { return itemFromEntry(entry, base); }),
-        'Series': (props.series || []).map(function(entry) { return itemFromEntry(entry, base); }),
-        'Últimos episodios': (props.episodes || []).map(function(entry) { return episodeFromEntry(entry, base); }),
+        'Películas': (props.movies || []).map(function(entry) { return itemFromEntry(entry, base); }).concat(more.movies),
+        'Series': (props.series || []).map(function(entry) { return itemFromEntry(entry, base); }).concat(more.series),
+        'Últimos episodios': (props.episodes || []).map(function(entry) { return episodeFromEntry(entry, base); }).concat(more.episodes),
         'Géneros': categoryItems(base)
       };
       cb({ success: true, data: data });
@@ -1146,8 +1339,18 @@
 
   async function load(url, cb) {
     try {
+      const raw = String(url || '').trim();
       const state = parseState(url);
-      const target = state && state.url ? state.url : String(url || '');
+      const stateUrl = state && state.url ? String(state.url).trim() : '';
+      const target = stateUrl || raw;
+      if ((!state && !/^https?:\/\//i.test(raw)) || (stateUrl && !/^https?:\/\//i.test(stateUrl))) {
+        cb({ success: false, errorCode: 'LOAD_ERROR', message: 'URL no válida' });
+        return;
+      }
+      if (isUnsafeUrl(target)) {
+        cb({ success: true, data: [] });
+        return;
+      }
       if ((state && (state.type === 'list' || state.type === 'menu' || state.type === 'category')) || contentType(target) === 'list') {
         cb({ success: true, data: await listPage(target, state && state.title) });
         return;
@@ -1163,6 +1366,7 @@
       }
       const detail = await detailFromProps(props, target);
       if (!detail) throw new Error('Unknown detail payload');
+      detail.streams = (detail.streams || []).filter((stream) => stream && !isUnsafeUrl(stream.url));
       cb({ success: true, data: new MultimediaItem(detail) });
     } catch (error) {
       cb({ success: false, errorCode: 'LOAD_ERROR', message: String((error && error.message) || error) });
@@ -1173,6 +1377,10 @@
     try {
       const state = parseState(url);
       const target = state && state.url ? state.url : String(url || '');
+      if (isUnsafeUrl(target)) {
+        cb({ success: true, data: [] });
+        return;
+      }
       let streams = [];
       if (state && state.type === 'option') {
         streams = await resolveOption({
@@ -1186,7 +1394,7 @@
         const props = nextData(await httpGet(target));
         streams = await streamsFromVideos(videoObject(props), target);
       }
-      cb({ success: true, data: streams });
+      cb({ success: true, data: streams.filter((stream) => stream && !isUnsafeUrl(stream.url)) });
     } catch (error) {
       cb({ success: false, errorCode: 'STREAM_ERROR', message: String((error && error.message) || error) });
     }

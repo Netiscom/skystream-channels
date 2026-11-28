@@ -3,8 +3,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const zlib = require('node:zlib');
 
 const pluginSource = fs.readFileSync(path.join(__dirname, '..', 'estrenoscinesaa', 'plugin.js'), 'utf8');
+const skyBundlePath = path.join(__dirname, '..', 'dist', 'dev.sky.skystream.estrenoscinesaa.sky');
 const BASE = 'https://www.estrenoscinesaa.com/';
 const ROOT = 'https://www.estrenoscinesaa.com';
 const PROXY_BASE = 'https://r.jina.ai/';
@@ -19,6 +21,40 @@ function decodeEntities(value) {
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>');
+}
+
+function readZipEntry(zipPath, entryName) {
+  const archive = fs.readFileSync(zipPath);
+  let eocd = -1;
+  for (let offset = archive.length - 22; offset >= 0; offset--) {
+    if (archive.readUInt32LE(offset) === 0x06054b50) {
+      eocd = offset;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('ZIP EOCD not found');
+  const count = archive.readUInt16LE(eocd + 10);
+  let cursor = archive.readUInt32LE(eocd + 16);
+  for (let i = 0; i < count; i++) {
+    if (archive.readUInt32LE(cursor) !== 0x02014b50) throw new Error('ZIP central directory entry not found');
+    const method = archive.readUInt16LE(cursor + 10);
+    const compressedSize = archive.readUInt32LE(cursor + 20);
+    const nameLength = archive.readUInt16LE(cursor + 28);
+    const extraLength = archive.readUInt16LE(cursor + 30);
+    const commentLength = archive.readUInt16LE(cursor + 32);
+    const localOffset = archive.readUInt32LE(cursor + 42);
+    const name = archive.toString('utf8', cursor + 46, cursor + 46 + nameLength);
+    if (name !== entryName) {
+      cursor += 46 + nameLength + extraLength + commentLength;
+      continue;
+    }
+    const localNameLength = archive.readUInt16LE(localOffset + 26);
+    const localExtraLength = archive.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+    const raw = archive.subarray(dataStart, dataStart + compressedSize);
+    return method === 8 ? zlib.inflateRawSync(raw).toString('utf8') : raw.toString('utf8');
+  }
+  throw new Error('ZIP entry not found: ' + entryName);
 }
 
 function stripTags(value) {
@@ -231,10 +267,44 @@ const UQLOAD_HTML = `
   <script>var playerConfig = { sources: ["${UQLOAD_DIRECT}"] };</script>
 `;
 
+const UQLOAD_PACKED_URL = 'https://uqload.vc/e/o7tgxtjyruon';
+const UQLOAD_PACKED_DIRECT = 'https://strm14.uqload.vc/hls2/01/06168/o7tgxtjyruon_h/master.m3u8?t=abc123&s=1&e=14400';
+const UQLOAD_PACKED_KEYS = [
+  ...Array(36).fill(''),
+  'jwplayer', 'vplayer', 'setup', 'sources', 'file', 'https', 'strm14', 'uqload', 'vc',
+  'hls2', '01', '06168', 'o7tgxtjyruon_h', 'master.m3u8?t=abc123&s=1&e=14400'
+].join('|');
+const UQLOAD_PACKED_HTML = `
+  <script>
+    eval(function(p,a,c,k,e,d){throw new Error('packed script was executed');while(c--)if(k[c])p=p.replace(new RegExp('\\\\b'+c.toString(a)+'\\\\b','g'),k[c]);return p}('10("11").12({13:[{14:"15://16.17.18/19/1a/1b/1c/1d"}]})',36,${UQLOAD_PACKED_KEYS.split('|').length},'${UQLOAD_PACKED_KEYS}'.split('|'),0,{}))
+  </script>
+`;
+
+const UQLOAD_BAD_PACKED_URL = 'https://uqload.vc/e/badpacked';
+const UQLOAD_BAD_PACKED_HTML = `
+  <script>
+    eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\\\b'+c.toString(a)+'\\\\b','g'),k[c]);return p}('a',37,1,'x'.split('|'),0,{}))
+  </script>
+`;
+
 const UQLOAD_QUERY_URL = 'https://uqload.vc/e/abcdef?e11.uqload.vc/i/01/00000/abcdef';
 const UQLOAD_QUERY_DIRECT = 'https://e11.uqload.vc/i/01/00000/abcdef/v.mp4';
+const UQLOAD_CROSS_HOST_URL = 'https://uqload.vc/e/crosshost.html';
+const UQLOAD_CROSS_HOST_HTML = '<script>var playerConfig = { sources: ["https://evil.example/steal.mp4"] };</script>';
+const UQLOAD_LOOKALIKE_URL = 'https://uqload.vc/e/lookalike.html';
+const UQLOAD_LOOKALIKE_HTML = '<script>var playerConfig = { sources: ["https://foo.uqload.evil.example/i/01/00000/abc/v.mp4"] };</script>';
+const UQLOAD_HTTP_URL = 'https://uqload.vc/e/http.html';
+const UQLOAD_HTTP_HTML = '<script>var playerConfig = { sources: ["http://e19.uqload.vc/i/01/00000/abc/v.mp4"] };</script>';
+const UQLOAD_BLOCKED_URL = 'https://uqload.vc/e/blocked?e19.uqload.vc/i/02/06269/qz6fftnxdhv5';
+const UQLOAD_CONTROL_URL = 'https://uqload.vc/e/control\r\nX-Injected: yes';
+const UQLOAD_COOKIE_CONTROL_URL = 'https://uqload.vc/e/control-cookie';
+const UQLOAD_DEFAULT_REFERER_CONTROL_URL = 'https://playmogo.com\r\nX-Injected: yes/e/control';
+const UQLOAD_MULTI_URL = 'https://uqload.vc/e/multi';
+const UQLOAD_MANY_URL = 'https://uqload.vc/e/many';
+const UQLOAD_MANY_COOKIES = Array.from({ length: 50 }, (_, index) => `c${index}=${'x'.repeat(600)}; Path=/`);
 
 const DOOD_URL = 'https://playmogo.com/e/xc8o3b0i2bfm';
+const DOOD_CONTROL_URL = 'https://playmogo.com/e/probe\r\nX-Injected: yes';
 const DOOD_MD5_PATH = '/pass_md5/289746223-47-63-1795380241-65093c254763c75a183234c18288f32d/6o96p7hargbwqo07jmyfwuyy';
 const DOOD_MD5_URL = 'https://playmogo.com' + DOOD_MD5_PATH;
 const DOOD_MD5_BODY = 'https://cdn.playmogo.com/videos/289746223/';
@@ -360,7 +430,15 @@ function bodyFor(target) {
   if (target === STREAMTAPE_TRAILING_URL) return STREAMTAPE_TRAILING_HTML;
   if (target === STREAMTAPE_UNSUPPORTED_URL) return STREAMTAPE_UNSUPPORTED_HTML;
   if (target === UQLOAD_URL) return UQLOAD_HTML;
+  if (target === UQLOAD_PACKED_URL) return UQLOAD_PACKED_HTML;
+  if (target === UQLOAD_BAD_PACKED_URL) return UQLOAD_BAD_PACKED_HTML;
+  if (target === UQLOAD_CROSS_HOST_URL) return UQLOAD_CROSS_HOST_HTML;
+  if (target === UQLOAD_LOOKALIKE_URL) return UQLOAD_LOOKALIKE_HTML;
+  if (target === UQLOAD_HTTP_URL) return UQLOAD_HTTP_HTML;
+  if (target.includes('/e/control')) return UQLOAD_HTML;
+  if (target === UQLOAD_MULTI_URL || target === UQLOAD_MANY_URL) return UQLOAD_HTML;
   if (target === DOOD_URL) return DOOD_HTML;
+  if (target.startsWith('https://playmogo.com/e/probe')) return DOOD_HTML;
   if (target === DOOD_MD5_URL) return DOOD_MD5_BODY;
   if (target === POWVIDEO_URL) return POWVIDEO_HTML;
   if (target.includes('/tvshows/agatha-quien-si-no/')) return SERIES_DETAIL_HTML;
@@ -369,6 +447,7 @@ function bodyFor(target) {
 }
 
 function createSandbox(overrides = {}, options = {}) {
+  const source = options.source || pluginSource;
   const requests = [];
   const httpGet = async (url, headers) => {
     requests.push({ url, headers });
@@ -376,8 +455,31 @@ function createSandbox(overrides = {}, options = {}) {
       return { status: 403, body: '<title>Just a moment...</title>', headers: {} };
     }
     const target = url.startsWith(PROXY_BASE) ? decodeURIComponent(url.slice(PROXY_BASE.length)) : url;
+    if (target === UQLOAD_BLOCKED_URL) {
+      return {
+        status: 403,
+        body: '<title>Just a moment...</title>',
+        headers: { 'Set-Cookie': 'uqload_session=BLOCKEDSECRET; Path=/' }
+      };
+    }
     const body = bodyFor(target);
-    return { status: body ? 200 : 404, body, headers: {} };
+    let responseHeaders = {};
+    if (url.startsWith(PROXY_BASE)) {
+      responseHeaders = { 'Set-Cookie': 'jina_proxy_session=PROXYSECRET; Path=/' };
+    } else if (target === UQLOAD_URL) {
+      responseHeaders = { 'Set-Cookie': 'uqload_session=abc123; Path=/; HttpOnly' };
+    } else if (target === UQLOAD_CROSS_HOST_URL) {
+      responseHeaders = { 'Set-Cookie': 'uqload_session=abc123; Path=/' };
+    } else if (target.includes('/e/control')) {
+      responseHeaders = { 'Set-Cookie': 'sid=abc\r\nX-Injected: yes; Path=/' };
+    } else if (target === UQLOAD_HTTP_URL) {
+      responseHeaders = { 'Set-Cookie': 'uqload_session=abc123; Path=/' };
+    } else if (target === UQLOAD_MULTI_URL) {
+      responseHeaders = { getSetCookie: () => ['a=1; Path=/', 'b=2; Path=/'] };
+    } else if (target === UQLOAD_MANY_URL) {
+      responseHeaders = { 'Set-Cookie': UQLOAD_MANY_COOKIES };
+    }
+    return { status: body ? 200 : 404, body, headers: responseHeaders };
   };
 
   class MultimediaItem {
@@ -432,7 +534,7 @@ function createSandbox(overrides = {}, options = {}) {
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(pluginSource, sandbox);
+  vm.runInContext(source, sandbox);
   return { sandbox, requests };
 }
 
@@ -622,6 +724,46 @@ test('loadStreams no devuelve embeds sin extractor como streams', async () => {
   assert.equal(result.data.length, 0);
 });
 
+test('loadStreams sanea nombres de headers del extractor', async () => {
+  const { sandbox } = createSandbox({
+    loadExtractor: async () => [{
+      url: 'https://uqload.example/file.m3u8',
+      headers: {
+        'X\r\nX-Injected: yes': '1',
+        'Referer': 'ok\r\nX-Injected: yes'
+      }
+    }]
+  });
+  const stateUrl = `sky:option?url=${encodeURIComponent('https://uqload.ws/embed-control.html')}&source=uqload`;
+  const result = await invoke(sandbox.loadStreams, stateUrl);
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.length, 1);
+  const headers = result.data[0].headers;
+  assert.ok(Object.keys(headers).every((key) => !/[\r\n\x00-\x1F\x7F]/.test(key)));
+  assert.ok(Object.values(headers).every((value) => !/[\r\n\x00-\x1F\x7F]/.test(String(value))));
+});
+
+test('bundle publicado sanea nombres de headers del extractor', async () => {
+  const { sandbox } = createSandbox({
+    loadExtractor: async () => [{
+      url: 'https://uqload.example/file.m3u8',
+      headers: {
+        'X\r\nX-Injected: yes': '1',
+        'Referer': 'ok\r\nX-Injected: yes'
+      }
+    }]
+  }, { source: readZipEntry(skyBundlePath, 'plugin.js') });
+  const stateUrl = `sky:option?url=${encodeURIComponent('https://uqload.ws/embed-control.html')}&source=uqload`;
+  const result = await invoke(sandbox.loadStreams, stateUrl);
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.length, 1);
+  const headers = result.data[0].headers;
+  assert.ok(Object.keys(headers).every((key) => !/[\r\n\x00-\x1F\x7F]/.test(key)));
+  assert.ok(Object.values(headers).every((value) => !/[\r\n\x00-\x1F\x7F]/.test(String(value))));
+});
+
 test('loadStreams resuelve StreamTape desde el embed sin extractor', async () => {
   const { sandbox, requests } = createSandbox({ loadExtractor: async () => [] });
   const stateUrl = `sky:option?url=${encodeURIComponent(STREAMTAPE_URL)}&source=StreamTapeCastellano`;
@@ -711,6 +853,76 @@ test('loadStreams resuelve UqLoad desde la query cuando la página falla', async
   assert.equal(result.data[0].url, UQLOAD_QUERY_DIRECT);
 });
 
+test('loadStreams envia Referer exacto del embed en streams UqLoad', async () => {
+  const { sandbox } = createSandbox({ loadExtractor: async () => [] });
+  const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_URL)}&source=UqLoadCastellano`;
+  const result = await invoke(sandbox.loadStreams, stateUrl);
+
+  assert.equal(result.success, true);
+  assert.equal(result.data[0].url, UQLOAD_DIRECT);
+  assert.equal(result.data[0].headers.Referer, UQLOAD_URL);
+});
+
+test('loadStreams propaga cookies del embed en streams UqLoad', async () => {
+  const { sandbox } = createSandbox({ loadExtractor: async () => [] });
+  const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_URL)}&source=UqLoadCastellano`;
+  const result = await invoke(sandbox.loadStreams, stateUrl);
+
+  assert.equal(result.success, true);
+  assert.equal(result.data[0].url, UQLOAD_DIRECT);
+  assert.equal(result.data[0].headers.Cookie, 'uqload_session=abc123');
+});
+
+test('loadStreams descarta cookies del proxy en streams UqLoad', async () => {
+  const { sandbox } = createSandbox({ loadExtractor: async () => [] }, { blockDirect: true });
+  const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_URL)}&source=UqLoadCastellano`;
+  const result = await invoke(sandbox.loadStreams, stateUrl);
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.length, 1);
+  assert.equal(result.data[0].headers.Cookie, undefined);
+});
+
+test('loadStreams descarta candidatos UqLoad fuera del host permitido', async () => {
+  const { sandbox } = createSandbox({ loadExtractor: async () => [] });
+  const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_CROSS_HOST_URL)}&source=UqLoadCastellano`;
+  const result = await invoke(sandbox.loadStreams, stateUrl);
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.length, 0);
+});
+
+test('loadStreams sanea encabezados UqLoad con caracteres de control', async () => {
+  const { sandbox } = createSandbox({ loadExtractor: async () => [] });
+  const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_COOKIE_CONTROL_URL)}&source=UqLoadCastellano`;
+  const result = await invoke(sandbox.loadStreams, stateUrl);
+
+  assert.equal(result.success, true);
+  assert.equal(result.data[0].url, UQLOAD_DIRECT);
+  assert.ok(!/[\r\n\x00-\x1F\x7F]/.test(String(result.data[0].headers.Referer || '')));
+  assert.equal(result.data[0].headers.Cookie, undefined);
+});
+
+test('loadStreams combina multiples cookies UqLoad', async () => {
+  const { sandbox } = createSandbox({ loadExtractor: async () => [] });
+  const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_MULTI_URL)}&source=UqLoadCastellano`;
+  const result = await invoke(sandbox.loadStreams, stateUrl);
+
+  assert.equal(result.success, true);
+  assert.equal(result.data[0].headers.Cookie, 'a=1; b=2');
+});
+
+test('loadStreams limita el tamano de cookies UqLoad', async () => {
+  const { sandbox } = createSandbox({ loadExtractor: async () => [] });
+  const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_MANY_URL)}&source=UqLoadCastellano`;
+  const result = await invoke(sandbox.loadStreams, stateUrl);
+  const cookie = result.data[0].headers.Cookie || '';
+
+  assert.equal(result.success, true);
+  assert.ok(cookie.split('; ').length <= 16);
+  assert.ok(cookie.length <= 4096);
+});
+
 test('loadStreams resuelve PowVideo desde source del reproductor sin extractor', async () => {
   const { sandbox } = createSandbox({ loadExtractor: async () => [] });
   const stateUrl = `sky:option?url=${encodeURIComponent(POWVIDEO_URL)}&source=PowVideoCastellano`;
@@ -741,4 +953,156 @@ test('getHome usa el proxy cuando la respuesta directa está bloqueada', async (
   assert.ok(proxyRequests.length >= 1);
   assert.ok(proxyRequests.every((request) => request.headers['X-Respond-With'] === 'html'));
   assert.ok(proxyRequests.some((request) => decodeURIComponent(request.url.slice(PROXY_BASE.length)) === BASE));
+});
+
+test('loadStreams descarta candidatos UqLoad lookalike', async () => {
+  const { sandbox } = createSandbox({ loadExtractor: async () => [] });
+  const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_LOOKALIKE_URL)}&source=UqLoadCastellano`;
+  const result = await invoke(sandbox.loadStreams, stateUrl);
+
+  assert.equal(result.success, true);
+  assert.equal(result.data.length, 0);
+});
+
+test('loadStreams no propaga cookies de respuestas UqLoad bloqueadas', async () => {
+  const { sandbox } = createSandbox({ loadExtractor: async () => [] });
+  const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_BLOCKED_URL)}&source=UqLoadCastellano`;
+  const result = await invoke(sandbox.loadStreams, stateUrl);
+
+  assert.equal(result.success, true);
+  assert.equal(result.data[0].url, UQLOAD_DIRECT);
+  assert.equal(result.data[0].headers.Cookie, undefined);
+});
+
+const SSRF_SOURCES = [
+  ['source', pluginSource],
+  ['bundle', readZipEntry(skyBundlePath, 'plugin.js')]
+];
+
+test('loadStreams resuelve UqLoad desde script packed en source y bundle', async () => {
+  const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_PACKED_URL)}&source=UqLoadCastellano`;
+  for (const [label, source] of SSRF_SOURCES) {
+    const { sandbox } = createSandbox({ loadExtractor: async () => [] }, { source });
+    const result = await invoke(sandbox.loadStreams, stateUrl);
+
+    assert.equal(result.success, true, label);
+    assert.deepEqual(Array.from(result.data, (stream) => stream.url), [UQLOAD_PACKED_DIRECT], label);
+    assert.equal(result.data[0].source, 'UqLoadCastellano', label);
+    assert.equal(result.data[0].headers.Referer, UQLOAD_PACKED_URL, label);
+  }
+});
+
+test('loadStreams tolera packed UqLoad con radix invalido en source y bundle', async () => {
+  const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_BAD_PACKED_URL)}&source=UqLoadCastellano`;
+  for (const [label, source] of SSRF_SOURCES) {
+    const { sandbox } = createSandbox({ loadExtractor: async () => [] }, { source });
+    const result = await invoke(sandbox.loadStreams, stateUrl);
+
+    assert.equal(result.success, true, label);
+    assert.deepEqual(Array.from(result.data, (stream) => stream.url), [], label);
+  }
+});
+
+test('loadStreams rechaza URLs con caracteres de control', async () => {
+  const targets = [UQLOAD_CONTROL_URL, UQLOAD_DEFAULT_REFERER_CONTROL_URL, DOOD_CONTROL_URL];
+  for (const [label, source] of SSRF_SOURCES) {
+    for (const target of targets) {
+      const { sandbox, requests } = createSandbox({ loadExtractor: async () => [] }, { source });
+      const stateUrl = `sky:option?url=${encodeURIComponent(target)}&source=DoodCastellano`;
+      const result = await invoke(sandbox.loadStreams, stateUrl);
+
+      assert.equal(result.success, true, label);
+      assert.deepEqual(Array.from(result.data, (stream) => stream.url), [], label);
+      assert.ok(
+        requests.every((request) => !/[\r\n\x00-\x1F\x7F]/.test(String(request.url))),
+        label
+      );
+    }
+  }
+});
+
+test('loadStreams rechaza hosts privados', async () => {
+  const privateUrls = [
+    'http://127.0.0.1/file.m3u8',
+    'http://169.254.169.254/latest/meta-data',
+    'http://2130706433/latest/meta-data',
+    'http://0x7f000001/latest/meta-data',
+    'http://localhost./secret.mp4',
+    'http://foo.localhost./secret.mp4',
+    'http://[::ffff:7f00:1]/secret.mp4',
+    'http://[0:0:0:0:0:ffff:7f00:1]/secret.mp4',
+    'http://192.0.2.1/secret.mp4',
+    'http://198.51.100.1/secret.mp4',
+    'http://203.0.113.1/secret.mp4',
+    'http://224.0.0.1/secret.mp4',
+    '//127.0.0.1/x',
+    'http://127.0.0.1:99999/x',
+    'javascript:alert(1)',
+    'file:///etc/passwd'
+  ];
+  for (const [label, source] of SSRF_SOURCES) {
+    for (const url of privateUrls) {
+      const { sandbox, requests } = createSandbox(
+        { loadExtractor: async () => [] },
+        { source }
+      );
+      const response = await invoke(sandbox.loadStreams, `sky:option?url=${encodeURIComponent(url)}&source=Directo`);
+      assert.equal(response.success, true, `${label}: ${url}`);
+      assert.deepEqual(Array.from(response.data, (stream) => stream.url), [], `${label}: ${url}`);
+      assert.deepEqual(requests, [], `${label}: ${url}`);
+    }
+  }
+});
+
+test('loadStreams no adjunta cookies UqLoad a URLs http', async () => {
+  const { sandbox } = createSandbox({ loadExtractor: async () => [] });
+  const stateUrl = `sky:option?url=${encodeURIComponent(UQLOAD_HTTP_URL)}&source=UqLoadCastellano`;
+  const result = await invoke(sandbox.loadStreams, stateUrl);
+
+  assert.equal(result.success, true);
+  assert.equal(result.data[0].url, 'http://e19.uqload.vc/i/01/00000/abc/v.mp4');
+  assert.equal(result.data[0].headers.Cookie, undefined);
+});
+
+test('load rechaza URLs no http en source y bundle', async () => {
+  const urls = [
+    'not-a-url',
+    'sky:movie?url=not-a-url',
+    'sky:list?url=not-a-url',
+    'sky:option?url=not-a-url'
+  ];
+  for (const [label, source] of SSRF_SOURCES) {
+    for (const url of urls) {
+      const { sandbox } = createSandbox({ loadExtractor: async () => [] }, { source });
+      const response = await invoke(sandbox.load, [url]);
+
+      assert.equal(response.success, false, `${label}: ${url}`);
+      assert.equal(response.errorCode, 'LOAD_ERROR', `${label}: ${url}`);
+    }
+  }
+});
+
+test('bundle publicado conserva el plugin minificado y las reglas UqLoad', async () => {
+  const published = readZipEntry(skyBundlePath, 'plugin.js');
+
+  const { sandbox } = createSandbox({ loadExtractor: async () => [] }, { source: published });
+  const lookalikeUrl = `sky:option?url=${encodeURIComponent(UQLOAD_LOOKALIKE_URL)}&source=UqLoadCastellano`;
+  const blockedUrl = `sky:option?url=${encodeURIComponent(UQLOAD_BLOCKED_URL)}&source=UqLoadCastellano`;
+  const httpUrl = `sky:option?url=${encodeURIComponent(UQLOAD_HTTP_URL)}&source=UqLoadCastellano`;
+  const lookalike = await invoke(sandbox.loadStreams, lookalikeUrl);
+  const blocked = await invoke(sandbox.loadStreams, blockedUrl);
+  const http = await invoke(sandbox.loadStreams, httpUrl);
+
+  const { sandbox: doodSandbox, requests: doodRequests } = createSandbox(
+    { loadExtractor: async () => [] },
+    { source: published }
+  );
+  await invoke(doodSandbox.loadStreams, `sky:option?url=${encodeURIComponent(DOOD_URL)}&source=DoodCastellano`);
+  const md5Requests = doodRequests.filter((request) => request.url.includes('/pass_md5/'));
+
+  assert.equal(lookalike.data.length, 0);
+  assert.equal(blocked.data[0].headers.Cookie, undefined);
+  assert.equal(http.data[0].headers.Cookie, undefined);
+  assert.ok(md5Requests.length > 0);
+  assert.ok(md5Requests.every((request) => !/[\r\n\x00-\x1F\x7F]/.test(String(request.headers.Referer || ''))));
 });

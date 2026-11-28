@@ -44,5 +44,49 @@
       }
     ],
     "url": "https://raw.githubusercontent.com/Netiscom/skystream-channels/main/dist/dev.sky.skystream.estrenoscinesaa.sky"
+  },
+  {
+    "packageName": "dev.sky.skystream.poseidonhd",
+    "name": "PoseidonHD",
+    "version": 1,
+    "baseUrl": "https://www.poseidonhd2.co/",
+    "description": "Películas y series en español de PoseidonHD",
+    "authors": [],
+    "languages": [
+      "es"
+    ],
+    "categories": [
+      "Movie",
+      "TVShow"
+    ],
+    "domains": [
+      {
+        "name": "PoseidonHD",
+        "url": "https://www.poseidonhd2.co/"
+      }
+    ],
+    "url": "https://raw.githubusercontent.com/Netiscom/skystream-channels/main/dist/dev.sky.skystream.poseidonhd.sky"
+  },
+  {
+    "packageName": "dev.sky.skystream.verpelistop",
+    "name": "VerPelis Top",
+    "version": 1,
+    "baseUrl": "https://www1.verpelis.top/",
+    "description": "Películas en español de VerPelis Top",
+    "authors": [],
+    "languages": [
+      "es"
+    ],
+    "categories": [
+      "Movie"
+    ],
+    "iconUrl": "https://www1.verpelis.top/favicon-32x32.png",
+    "domains": [
+      {
+        "name": "VerPelis Top",
+        "url": "https://www1.verpelis.top/"
+      }
+    ],
+    "url": "https://raw.githubusercontent.com/Netiscom/skystream-channels/main/dist/dev.sky.skystream.verpelistop.sky"
   }
 ]

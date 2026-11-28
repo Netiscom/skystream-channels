@@ -42,16 +42,149 @@
     return String(value || '').replace(/-(?:185x278|300x450|200x300)(?=\.(?:jpe?g|png|webp))/i, '');
   }
 
+  const HEADER_CONTROL = /[\r\n\x00-\x1F\x7F]/;
+  const MAX_COOKIE_PAIRS = 16;
+  const MAX_COOKIE_PAIR_LENGTH = 512;
+  const MAX_COOKIE_HEADER_LENGTH = 4096;
+  const UQLOAD_DOMAINS = ['uqload.com', 'uqload.vc', 'uqload.to', 'uqload.ws', 'uqload.bz'];
+  function isPrivateIpv4(host) {
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return false;
+    const parts = host.split('.').map(Number);
+    if (parts.some((part) => part > 255)) return true;
+    const first = parts[0];
+    const second = parts[1];
+    const third = parts[2];
+    return first === 0 || first === 10 || first === 127 ||
+      (first === 100 && second >= 64 && second <= 127) ||
+      (first === 169 && second === 254) ||
+      (first === 172 && second >= 16 && second <= 31) ||
+      (first === 192 && (second === 0 || second === 168)) ||
+      (first === 192 && second === 88 && third === 99) ||
+      (first === 198 && (second === 18 || second === 19 || (second === 51 && third === 100))) ||
+      (first === 203 && second === 0 && third === 113) ||
+      first >= 224;
+  }
+
+  function normalizeHost(host) {
+    let value = String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    if (!value || value.indexOf('%') !== -1) return '';
+    const mappedDotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(value);
+    if (mappedDotted) value = mappedDotted[1];
+    const mappedHex = /^(?:::ffff:|(?:0+:){5}ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(value);
+    if (mappedHex) {
+      const high = parseInt(mappedHex[1], 16);
+      const low = parseInt(mappedHex[2], 16);
+      value = [high >> 8, high & 255, low >> 8, low & 255].join('.');
+    }
+    if (/^(?:0x[0-9a-f]+|\d+)$/i.test(value)) {
+      const numeric = /^0x/i.test(value) ? parseInt(value, 16) : Number(value);
+      if (!Number.isFinite(numeric) || numeric < 0 || numeric > 0xffffffff) return '';
+      value = [(numeric >>> 24) & 255, (numeric >>> 16) & 255, (numeric >>> 8) & 255, numeric & 255].join('.');
+    }
+    return value;
+  }
+
+  function isUnsafeUrl(value) {
+    const text = String(value || '').trim();
+    if (!text || HEADER_CONTROL.test(text)) return true;
+    let parsed;
+    try {
+      parsed = new URL(text);
+    } catch (error) {
+      void error;
+      return true;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return true;
+    if (parsed.username || parsed.password) return true;
+    const host = normalizeHost(parsed.hostname);
+    if (!host) return true;
+    if (host === 'localhost' || host.endsWith('.localhost') ||
+        host.endsWith('.local') || host.endsWith('.internal')) return true;
+    if (host === '::' || host === '::1' || isPrivateIpv4(host)) return true;
+    return /^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]|2001:0?db8)/i.test(host);
+  }
+
   function originOf(url) {
-    const match = /^(https?:\/\/[^/]+)/i.exec(String(url || ''));
+    const text = String(url || '');
+    if (HEADER_CONTROL.test(text)) return DEFAULT_BASE.replace(/\/+$/, '');
+    const match = /^(https?:\/\/[^\s/?#]+)/i.exec(text);
     return match ? match[1] : DEFAULT_BASE.replace(/\/+$/, '');
   }
 
   function makeHeaders(refererUrl, extra) {
-    return Object.assign({
+    const headers = {
       'User-Agent': USER_AGENT,
-      'Referer': originOf(refererUrl) + '/'
-    }, extra || {});
+      Referer: originOf(refererUrl) + '/'
+    };
+    const overrides = extra || {};
+    Object.keys(overrides).forEach(function(key) {
+      const value = String(overrides[key]);
+      if (!HEADER_CONTROL.test(key) && !HEADER_CONTROL.test(value)) headers[key] = value;
+    });
+    return headers;
+  }
+
+
+  function splitSetCookieValues(value) {
+    const text = String(value || '');
+    return /,\s*[^;,=\s]+\s*=/.test(text) ? text.split(/,\s*(?=[^;,=\s]+\s*=)/) : [text];
+  }
+
+  function cookieHeaderFromResponse(headers) {
+    if (!headers) return '';
+    let values = [];
+    if (typeof headers.getSetCookie === 'function') {
+      values = headers.getSetCookie();
+    } else if (typeof headers.get === 'function') {
+      const value = headers.get('set-cookie');
+      if (value) values = Array.isArray(value) ? value : [value];
+    } else {
+      const key = Object.keys(headers).find(function(name) {
+        return name.toLowerCase() === 'set-cookie';
+      });
+      if (key) values = Array.isArray(headers[key]) ? headers[key] : [headers[key]];
+    }
+    if (!Array.isArray(values)) values = [values];
+    const pairs = [];
+    let total = 0;
+    for (let i = 0; i < values.length && pairs.length < MAX_COOKIE_PAIRS; i++) {
+      const parts = splitSetCookieValues(values[i]);
+      for (let j = 0; j < parts.length && pairs.length < MAX_COOKIE_PAIRS; j++) {
+        const pair = parts[j].split(';')[0].trim();
+        if (!pair || pair.length > MAX_COOKIE_PAIR_LENGTH || pair.indexOf('=') < 0) continue;
+        if (HEADER_CONTROL.test(pair) || pairs.indexOf(pair) >= 0) continue;
+        const next = total + pair.length + (pairs.length ? 2 : 0);
+        if (next > MAX_COOKIE_HEADER_LENGTH) break;
+        pairs.push(pair);
+        total = next;
+      }
+    }
+    return pairs.join('; ');
+  }
+
+  function hostnameOf(value) {
+    try {
+      return new URL(String(value || '')).hostname.toLowerCase().replace(/\.$/, '');
+    } catch (error) {
+      return '';
+    }
+  }
+
+  function isSameHostOrSubdomain(value, host) {
+    const target = hostnameOf(value);
+    return !!target && !!host && (target === host || target.endsWith('.' + host));
+  }
+
+  function isUqLoadUrl(value) {
+    const host = hostnameOf(value);
+    return UQLOAD_DOMAINS.some(function(domain) {
+      return host === domain || host.endsWith('.' + domain);
+    });
+  }
+
+  function isUqLoadCandidate(value, embed) {
+    const host = hostnameOf(value);
+    return isUqLoadUrl(value) || (!!host && host === hostnameOf(embed));
   }
 
   function normalizeBase(url) {
@@ -61,12 +194,16 @@
 
   function resolveUrl(value, base) {
     const raw = decodeEntities(String(value || '')).trim();
-    if (!raw) return '';
-    if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) return raw;
-    if (raw.indexOf('//') === 0) return 'https:' + raw;
+    if (!raw || HEADER_CONTROL.test(raw)) return '';
+    if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) return isUnsafeUrl(raw) ? '' : raw;
+    if (raw.indexOf('//') === 0) {
+      const resolved = 'https:' + raw;
+      return isUnsafeUrl(resolved) ? '' : resolved;
+    }
     const baseMatch = /^(https?:\/\/[^/?#]+)(\/[^?#]*)?/i.exec(String(base || ''));
     if (!baseMatch) return raw;
     const origin = baseMatch[1];
+    if (isUnsafeUrl(origin)) return '';
     const basePath = baseMatch[2] || '/';
     const queryIndex = raw.search(/[?#]/);
     const suffix = queryIndex >= 0 ? raw.slice(queryIndex) : '';
@@ -175,6 +312,7 @@
   }
 
   async function request(url, headers) {
+    if (isUnsafeUrl(url)) return { status: 0, body: '', headers: {} };
     const response = await http_get(url, headers);
     return {
       status: Number((response && response.status) || 0),
@@ -184,6 +322,7 @@
   }
 
   async function httpGet(url, headers) {
+    if (isUnsafeUrl(url)) return { status: 0, body: '', headers: {} };
     let response = null;
     try {
       response = await request(url, headers || makeHeaders(url));
@@ -192,9 +331,9 @@
     }
     if (response && !isBlocked(response)) return response;
     try {
-      const proxiedHeaders = Object.assign(makeHeaders(url, PROXY_HEADERS), headers || {});
+      const proxiedHeaders = makeHeaders(url, Object.assign({}, PROXY_HEADERS, headers || {}));
       const proxied = await request(proxyUrl(url), proxiedHeaders);
-      if (proxied && !isBlocked(proxied)) return proxied;
+      if (proxied && !isBlocked(proxied)) return Object.assign({}, proxied, { viaProxy: true });
     } catch (error) {
       return response || { status: 0, body: '', headers: {} };
     }
@@ -447,17 +586,24 @@
   }
 
   function isMediaUrl(url) {
+    if (isUnsafeUrl(url)) return false;
     return /\.(?:m3u8|mp4|mkv|avi|mov)(?:\?|$)/i.test(url) || /\/hls2?\//i.test(url);
   }
 
   function absoluteUrl(value, base) {
     const raw = decodeEntities(String(value || '').trim());
-    if (!raw) return '';
-    if (/^https?:\/\//i.test(raw)) return raw;
-    if (raw.indexOf('//') === 0) return 'https:' + raw;
+    if (!raw || HEADER_CONTROL.test(raw)) return '';
+    if (/^https?:\/\//i.test(raw)) return isUnsafeUrl(raw) ? '' : raw;
+    if (raw.indexOf('//') === 0) {
+      const resolved = 'https:' + raw;
+      return isUnsafeUrl(resolved) ? '' : resolved;
+    }
     if (raw.charAt(0) === '/' && raw.charAt(1) !== '/') {
       const host = raw.slice(1).split('/')[0];
-      if (/\./.test(host) && !/^pass_md5$/i.test(host)) return 'https://' + raw.slice(1);
+      if (/\./.test(host) && !/^pass_md5$/i.test(host)) {
+        const resolved = 'https://' + raw.slice(1);
+        return isUnsafeUrl(resolved) ? '' : resolved;
+      }
     }
     return resolveUrl(raw, base);
   }
@@ -485,7 +631,7 @@
   function hostedKind(url) {
     if (/streamtape|strbamtape/i.test(url)) return 'streamtape';
     if (/dood|playmogo/i.test(url)) return 'dood';
-    if (/uqload/i.test(url)) return 'uqload';
+    if (isUqLoadUrl(url)) return 'uqload';
     if (/powvideo|powwideo/i.test(url)) return 'powvideo';
     return '';
   }
@@ -658,6 +804,66 @@
     return [base + suffix];
   }
 
+  function readJsString(text, index) {
+    const quote = text.charAt(index);
+    if (quote !== "'" && quote !== '"') return null;
+    const escapes = {};
+    escapes["'"] = "'";
+    escapes['"'] = '"';
+    escapes['\\'] = '\\';
+    escapes.n = '\n';
+    escapes.r = '\r';
+    escapes.t = '\t';
+    let value = '';
+    let cursor = index + 1;
+    while (cursor < text.length) {
+      const char = text.charAt(cursor);
+      if (char === '\\') {
+        const next = text.charAt(cursor + 1);
+        value += Object.prototype.hasOwnProperty.call(escapes, next) ? escapes[next] : next;
+        cursor += 2;
+        continue;
+      }
+      if (char === quote) return { value: value, end: cursor + 1 };
+      value += char;
+      cursor++;
+    }
+    return null;
+  }
+
+  function unpackPackedJs(body) {
+    const text = String(body || '');
+    const start = text.indexOf('eval(function(p,a,c,k,e,d)');
+    if (start < 0) return text;
+    const marker = text.indexOf('return p}', start);
+    if (marker < 0) return text;
+    const payloadStart = text.indexOf("'", marker);
+    if (payloadStart < 0) return text;
+    const payload = readJsString(text, payloadStart);
+    if (!payload) return text;
+    const header = /^\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*/.exec(text.slice(payload.end));
+    if (!header) return text;
+    const keys = readJsString(text, payload.end + header[0].length);
+    if (!keys) return text;
+    const separator = text.slice(keys.end, keys.end + 24);
+    if (!/\.split\(\s*['"]\|['"]\s*\)/.test(separator)) return text;
+    const radix = parseInt(header[1], 10);
+    let count = parseInt(header[2], 10);
+    if (!isFinite(radix) || radix < 2 || radix > 36 || !isFinite(count) || count < 0) return text;
+    const dictionary = keys.value.split('|');
+    if (count > dictionary.length) count = dictionary.length;
+    let unpacked = payload.value;
+    while (count--) {
+      const word = dictionary[count];
+      if (word) {
+        unpacked = unpacked.replace(new RegExp('\\b' + count.toString(radix) + '\\b', 'g'), function() {
+          return word;
+        });
+      }
+    }
+    return text + '\n' + unpacked;
+  }
+
   function uqloadFromQuery(url) {
     const chunks = String(url || '').split('?');
     for (let i = 1; i < chunks.length; i++) {
@@ -672,7 +878,8 @@
           value = equal >= 0 ? pair.slice(equal + 1) : pair;
         }
         if (/^[a-z0-9.-]+\/(?:.*\/)?i\/\d+/i.test(value)) {
-          return 'https://' + value.replace(/\/+$/, '') + '/v.mp4';
+          const candidate = 'https://' + value.replace(/\/+$/, '') + '/v.mp4';
+          if (isUqLoadCandidate(candidate, url)) return candidate;
         }
       }
     }
@@ -680,7 +887,7 @@
   }
 
   function resolveUqLoad(body, target) {
-    const text = String(body || '');
+    const text = unpackPackedJs(body);
     const candidates = [];
     const queryDirect = uqloadFromQuery(target);
     if (queryDirect) candidates.push(queryDirect);
@@ -692,7 +899,9 @@
     for (let i = 0; i < media.length; i++) candidates.push(media[i]);
     return candidates.map(function(value) {
       return absoluteUrl(value, target);
-    }).filter(isMediaUrl);
+    }).filter(isMediaUrl).filter(function(value) {
+      return isUqLoadCandidate(value, target);
+    });
   }
 
   function resolvePowVideo(body, target) {
@@ -726,11 +935,24 @@
     } else {
       candidates = resolvePowVideo(body, url);
     }
-    const headers = kind === 'dood' ? makeHeaders(url, { Referer: url }) : makeHeaders(url);
+    const allowExactReferer = !HEADER_CONTROL.test(url);
+    const baseHeaders = makeHeaders(url);
+    const exactHeaders = makeHeaders(url, { Referer: url });
+    const cookie = kind === 'uqload' && usable && response.viaProxy !== true && allowExactReferer
+      ? cookieHeaderFromResponse(response.headers)
+      : '';
+    const secureCookie = /^https:\/\//i.test(url);
+    const cookieHost = hostnameOf(url);
     const streams = [];
     for (let i = 0; i < candidates.length; i++) {
       const media = String(candidates[i] || '').trim();
       if (!/^https?:\/\//i.test(media)) continue;
+      let headers = kind === 'dood' ? exactHeaders : baseHeaders;
+      if (kind === 'uqload') {
+        headers = cookie && secureCookie && /^https:\/\//i.test(media) && isSameHostOrSubdomain(media, cookieHost)
+          ? Object.assign({}, exactHeaders, { Cookie: cookie })
+          : exactHeaders;
+      }
       streams.push(new StreamResult({
         url: media,
         source: source || 'Directo',
@@ -745,7 +967,7 @@
     const streams = [];
     const seen = {};
     const addStream = function(stream) {
-      if (!stream || !stream.url || seen[stream.url]) return;
+      if (!stream || !stream.url || isUnsafeUrl(stream.url) || seen[stream.url]) return;
       seen[stream.url] = true;
       streams.push(stream);
     };
@@ -753,12 +975,14 @@
       const option = options[i];
       if (!option || !option.url) continue;
       let target = resolveUrl(option.url, referer);
+      if (!target || isUnsafeUrl(target)) continue;
       if (option.kind === 'link' || /\/links\/[^/?#]+/i.test(target)) {
         const response = await httpGet(target);
         const direct = await parse(response.body, 'a#link[href], #link[href], a[href^="http"]', 'href');
         if (direct.length) target = resolveUrl(firstAttr(direct), target);
         if (/\/links\/[^/?#]+/i.test(target)) continue;
       }
+      if (!target || isUnsafeUrl(target)) continue;
       if (skipSource(option.source, target)) continue;
       if (/^https?:\/\//i.test(target) && !isMediaUrl(target)) {
         const hosted = await resolveHosted(target, option.source);
@@ -778,7 +1002,7 @@
                 url: link.url,
                 source: link.source || link.name || option.source,
                 quality: link.quality || option.quality || (isMediaUrl(link.url) ? 'HD' : 'Auto'),
-                headers: Object.assign(makeHeaders(referer), link.headers || {})
+                headers: makeHeaders(referer, link.headers || {})
               }));
             }
             continue;
@@ -867,7 +1091,7 @@
       data['Géneros'] = await parseCategories(responses[3].body, base);
       cb({ success: true, data: data });
     } catch (error) {
-      cb({ success: false, errorCode: 'HOME_ERROR', message: String((error && error.stack) || error) });
+      cb({ success: false, errorCode: 'HOME_ERROR', message: String((error && error.message) || error) });
     }
   }
 
@@ -886,15 +1110,24 @@
       const items = await parseListing(response.body, target);
       cb({ success: true, data: items.slice(0, 40) });
     } catch (error) {
-      cb({ success: false, errorCode: 'SEARCH_ERROR', message: String((error && error.stack) || error) });
+      cb({ success: false, errorCode: 'SEARCH_ERROR', message: String((error && error.message) || error) });
     }
   }
 
   async function load(url, cb) {
     try {
       const state = parseState(url);
-      const plain = String(url || '');
-      const target = state && state.url ? state.url : plain;
+      const plain = String(url || '').trim();
+      const stateUrl = state && state.url ? String(state.url).trim() : '';
+      const target = stateUrl || plain;
+      if ((!state && !/^https?:\/\//i.test(plain)) || (stateUrl && !/^https?:\/\//i.test(stateUrl))) {
+        cb({ success: false, errorCode: 'LOAD_ERROR', message: 'URL no válida' });
+        return;
+      }
+      if (isUnsafeUrl(target)) {
+        cb({ success: true, data: [] });
+        return;
+      }
       const stateType = state && state.type ? state.type : contentType(target);
       if (stateType === 'list' || stateType === 'menu' || stateType === 'category' || contentType(target) === 'list') {
         cb({ success: true, data: await listPage(target, state && state.title) });
@@ -916,7 +1149,7 @@
       if (stateType === 'tv') {
         data.episodes = await parseSeasons(response.body, target);
       } else {
-        data.streams = await extractStreams(response.body, target);
+        data.streams = (await extractStreams(response.body, target)).filter((stream) => stream && !isUnsafeUrl(stream.url));
         data.episodes = [new Episode({
           name: detail.title || 'Reproducir',
           url: makeStateUrl(stateType === 'episode' ? 'episode' : 'movie', { url: target }),
@@ -926,7 +1159,7 @@
       }
       cb({ success: true, data: new MultimediaItem(data) });
     } catch (error) {
-      cb({ success: false, errorCode: 'LOAD_ERROR', message: String((error && error.stack) || error) });
+      cb({ success: false, errorCode: 'LOAD_ERROR', message: String((error && error.message) || error) });
     }
   }
 
@@ -934,6 +1167,10 @@
     try {
       const state = parseState(url);
       const target = state && state.url ? state.url : String(url || '');
+      if (isUnsafeUrl(target)) {
+        cb({ success: true, data: [] });
+        return;
+      }
       let streams = [];
       if (state && state.type === 'option') {
         streams = await resolveOptions([{
@@ -948,9 +1185,9 @@
           streams = await resolveOptions([{ url: target, source: 'Directo' }], target);
         }
       }
-      cb({ success: true, data: streams });
+      cb({ success: true, data: streams.filter((stream) => stream && !isUnsafeUrl(stream.url)) });
     } catch (error) {
-      cb({ success: false, errorCode: 'STREAM_ERROR', message: String((error && error.stack) || error) });
+      cb({ success: false, errorCode: 'STREAM_ERROR', message: String((error && error.message) || error) });
     }
   }
 
