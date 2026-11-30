@@ -1,0 +1,13 @@
+{
+  "packageName": "dev.sky.skystream.detodopeliculas",
+  "name": "DeTodoPeliculas",
+  "version": 1,
+  "baseUrl": "https://detodopeliculas.nu/",
+  "description": "Películas online de DeTodoPeliculas con servidores Filemoon, Voe y Vidguard",
+  "authors": ["OpenCode"],
+  "languages": ["es"],
+  "categories": ["Movie"],
+  "domains": [
+    { "name": "DeTodoPeliculas", "url": "https://detodopeliculas.nu/" }
+  ]
+}

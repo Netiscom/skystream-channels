@@ -1,0 +1,13 @@
+{
+  "packageName": "dev.sky.skystream.flizzmovies",
+  "name": "FlizzMovies",
+  "version": 1,
+  "baseUrl": "https://flizzmovies.org/",
+  "description": "Películas online de FlizzMovies con búsqueda por POST y resolución AJAX de servidores",
+  "authors": ["OpenCode"],
+  "languages": ["es"],
+  "categories": ["Movie"],
+  "domains": [
+    { "name": "FlizzMovies", "url": "https://flizzmovies.org/" }
+  ]
+}

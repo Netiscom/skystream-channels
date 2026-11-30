@@ -23,6 +23,52 @@
     "url": "https://raw.githubusercontent.com/Netiscom/skystream-channels/main/dist/dev.sky.skystream.areshd.sky"
   },
   {
+    "packageName": "dev.sky.skystream.cinecalidad",
+    "name": "CineCalidad",
+    "version": 2,
+    "baseUrl": "https://www.cinecalidad.vg/espana/",
+    "description": "Películas en castellano de CineCalidad España",
+    "authors": [
+      "OpenCode"
+    ],
+    "languages": [
+      "es"
+    ],
+    "categories": [
+      "Movie"
+    ],
+    "domains": [
+      {
+        "name": "CineCalidad España",
+        "url": "https://www.cinecalidad.vg/espana/"
+      }
+    ],
+    "url": "https://raw.githubusercontent.com/Netiscom/skystream-channels/main/dist/dev.sky.skystream.cinecalidad.sky"
+  },
+  {
+    "packageName": "dev.sky.skystream.detodopeliculas",
+    "name": "DeTodoPeliculas",
+    "version": 1,
+    "baseUrl": "https://detodopeliculas.nu/",
+    "description": "Películas online de DeTodoPeliculas con servidores Filemoon, Voe y Vidguard",
+    "authors": [
+      "OpenCode"
+    ],
+    "languages": [
+      "es"
+    ],
+    "categories": [
+      "Movie"
+    ],
+    "domains": [
+      {
+        "name": "DeTodoPeliculas",
+        "url": "https://detodopeliculas.nu/"
+      }
+    ],
+    "url": "https://raw.githubusercontent.com/Netiscom/skystream-channels/main/dist/dev.sky.skystream.detodopeliculas.sky"
+  },
+  {
     "packageName": "dev.sky.skystream.estrenoscinesaa",
     "name": "EstrenosCinesaa",
     "version": 1,
@@ -44,6 +90,29 @@
       }
     ],
     "url": "https://raw.githubusercontent.com/Netiscom/skystream-channels/main/dist/dev.sky.skystream.estrenoscinesaa.sky"
+  },
+  {
+    "packageName": "dev.sky.skystream.flizzmovies",
+    "name": "FlizzMovies",
+    "version": 1,
+    "baseUrl": "https://flizzmovies.org/",
+    "description": "Películas online de FlizzMovies con búsqueda por POST y resolución AJAX de servidores",
+    "authors": [
+      "OpenCode"
+    ],
+    "languages": [
+      "es"
+    ],
+    "categories": [
+      "Movie"
+    ],
+    "domains": [
+      {
+        "name": "FlizzMovies",
+        "url": "https://flizzmovies.org/"
+      }
+    ],
+    "url": "https://raw.githubusercontent.com/Netiscom/skystream-channels/main/dist/dev.sky.skystream.flizzmovies.sky"
   },
   {
     "packageName": "dev.sky.skystream.poseidonhd",
