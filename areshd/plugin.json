@@ -4,7 +4,7 @@
   "version": 1,
   "baseUrl": "https://areshd.com/",
   "description": "Películas, series y episodios en español de ARESHD",
-  "authors": [],
+  "authors": ["Netiscom"],
   "languages": ["es"],
   "categories": ["Movie", "TVShow"],
   "iconUrl": "https://areshd.com/favicon-32x32.png",

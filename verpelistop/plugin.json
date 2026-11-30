@@ -4,7 +4,7 @@
   "version": 1,
   "baseUrl": "https://www1.verpelis.top/",
   "description": "Películas en español de VerPelis Top",
-  "authors": [],
+  "authors": ["Netiscom"],
   "languages": ["es"],
   "categories": ["Movie"],
   "iconUrl": "https://www1.verpelis.top/favicon-32x32.png",

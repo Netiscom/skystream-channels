@@ -731,7 +731,7 @@ for (const label of ['source', 'bundle']) {
 
   if (label === 'bundle') {
     test(label + ' contains expected plugin metadata', () => {
-      assert.deepEqual(readZipEntry(BUNDLE_PATH, 'plugin.json'), fs.readFileSync(PLUGIN_JSON_PATH, 'utf8'));
+      assert.deepEqual(JSON.parse(readZipEntry(BUNDLE_PATH, 'plugin.json')), JSON.parse(fs.readFileSync(PLUGIN_JSON_PATH, 'utf8')));
     });
   }
 }

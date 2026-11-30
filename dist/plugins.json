@@ -5,7 +5,9 @@
     "version": 1,
     "baseUrl": "https://areshd.com/",
     "description": "Películas, series y episodios en español de ARESHD",
-    "authors": [],
+    "authors": [
+      "Netiscom"
+    ],
     "languages": [
       "es"
     ],
@@ -74,7 +76,9 @@
     "version": 1,
     "baseUrl": "https://www.estrenoscinesaa.com/",
     "description": "Películas, series y episodios en castellano de EstrenosCinesaa",
-    "authors": [],
+    "authors": [
+      "Netiscom"
+    ],
     "languages": [
       "es"
     ],
@@ -120,7 +124,9 @@
     "version": 1,
     "baseUrl": "https://www.poseidonhd2.co/",
     "description": "Películas y series en español de PoseidonHD",
-    "authors": [],
+    "authors": [
+      "Netiscom"
+    ],
     "languages": [
       "es"
     ],
@@ -142,7 +148,9 @@
     "version": 1,
     "baseUrl": "https://www1.verpelis.top/",
     "description": "Películas en español de VerPelis Top",
-    "authors": [],
+    "authors": [
+      "Netiscom"
+    ],
     "languages": [
       "es"
     ],

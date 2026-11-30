@@ -4,7 +4,7 @@
   "version": 1,
   "baseUrl": "https://www.poseidonhd2.co/",
   "description": "Películas y series en español de PoseidonHD",
-  "authors": [],
+  "authors": ["Netiscom"],
   "languages": ["es"],
   "categories": ["Movie", "TVShow"],
   "domains": [
