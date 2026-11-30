@@ -703,7 +703,12 @@ function wrap(worker, done) {
     });
 }
 
-globalThis.getHome = function (done) { wrap(getHomeData, done); };
-globalThis.search = function (text, page, done) { wrap(function () { return searchData(text, page); }, done); };
-globalThis.load = function (url, done) { wrap(function () { return loadData(url); }, done); };
-globalThis.loadStreams = function (url, done) { wrap(function () { return loadStreamsData(url); }, done); };
+function getHome(done) { wrap(getHomeData, done); }
+function search(text, page, done) { wrap(function () { return searchData(text, page); }, done); }
+function load(url, done) { wrap(function () { return loadData(url); }, done); }
+function loadStreams(url, done) { wrap(function () { return loadStreamsData(url); }, done); }
+
+globalThis.getHome = getHome;
+globalThis.search = search;
+globalThis.load = load;
+globalThis.loadStreams = loadStreams;
